@@ -16,6 +16,22 @@ spring:
       ddl-auto: validate           # Flyway owns the schema; Hibernate only checks that the entities match it
   flyway:
     locations: classpath:db/migration/common
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true   # a typo such as "remitanceInformation" is an error, not silently dropped
+      fail-on-trailing-tokens: true      # {"...": 1} followed by more text is an error
+    parser:
+      strict-duplicate-detection: true   # {"currency":"EUR","currency":"USD"} is an error, not "last one wins"
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Tokens must carry exactly this "iss" claim: the realm's public URL as Keycloak writes it.
+          issuer-uri: ${PAYMENTS_JWT_ISSUER_URI:http://localhost:8180/realms/payments}
+          # Where the public signing keys are. Inside Docker this is Keycloak's internal address.
+          jwk-set-uri: ${PAYMENTS_JWT_JWK_SET_URI:http://localhost:8180/realms/payments/protocol/openid-connect/certs}
+          audiences: payments-api        # tokens must be issued for this API ("aud" claim)
+          principal-claim-name: azp      # the caller's name is the OAuth2 client id, not a user id
 
 server:
   port: 8080
@@ -42,3 +58,11 @@ logging:
   structured:
     format:
       console: ecs                 # one JSON object per line (Elastic Common Schema)
+
+payments:
+  supported-currencies: [EUR, USD, GBP, CHF, JPY]
+  execution:
+    zone: Europe/Paris             # the bank's clock: cut-off and "today" are judged in Paris time
+    cut-off: "16:00"               # received at or after 16:00:00 -> next business day
+    max-days-ahead: 90             # furthest requested execution date accepted
+    # business-clock-start: 2026-12-07T09:00:00+01:00   # optional, see PaymentsProperties
