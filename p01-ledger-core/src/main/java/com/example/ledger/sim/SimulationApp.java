@@ -88,8 +88,8 @@ public final class SimulationApp {
         out.printf(Locale.ROOT, "  posted           : %,d%n", report.posted());
         out.printf(Locale.ROOT, "  rejected (funds) : %,d%n", report.rejectedForFunds());
         out.printf(Locale.ROOT, "  rejected (other) : %,d%n", report.rejectedOther());
-        out.printf(Locale.ROOT, "  elapsed          : %,.1f ms (%,.0f transfers/s)%n",
-                report.elapsed().toNanos() / 1_000_000.0, report.transfersPerSecond());
+        out.printf(Locale.ROOT, "  elapsed          : %,.1f ms (%,.0f requests/s, posted or rejected)%n",
+                report.elapsed().toNanos() / 1_000_000.0, report.requestsPerSecond());
         out.printf(Locale.ROOT, "  opening total    : %s%n", report.openingTotal());
         out.printf(Locale.ROOT, "  closing total    : %s%n", report.closingTotal());
         out.printf(Locale.ROOT, "  fees collected   : %s%n", report.feesCollected());

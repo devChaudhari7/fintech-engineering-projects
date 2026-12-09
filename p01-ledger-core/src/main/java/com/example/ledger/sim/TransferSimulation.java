@@ -96,7 +96,8 @@ public final class TransferSimulation {
             return closingTotal.equals(openingTotal) && auditMismatches == 0;
         }
 
-        public double transfersPerSecond() {
+        /** Requests handled per second, refused ones included: each one still went through the service. */
+        public double requestsPerSecond() {
             double seconds = elapsed.toNanos() / 1_000_000_000.0;
             return seconds == 0 ? 0 : (posted + rejectedForFunds + rejectedOther) / seconds;
         }
