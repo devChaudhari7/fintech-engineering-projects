@@ -14,6 +14,10 @@ spring:
     open-in-view: false            # never hold a database session open for the whole HTTP request
     hibernate:
       ddl-auto: validate           # Flyway owns the schema; Hibernate only checks that the entities match it
+    properties:
+      # UPDATEs in primary-key order: two bookings that touch the same two accounts lock them in the same
+      # order, so they cannot deadlock each other.
+      hibernate.order_updates: true
   flyway:
     locations: classpath:db/migration/common
   jackson:
@@ -66,3 +70,6 @@ payments:
     cut-off: "16:00"               # received at or after 16:00:00 -> next business day
     max-days-ahead: 90             # furthest requested execution date accepted
     # business-clock-start: 2026-12-07T09:00:00+01:00   # optional, see PaymentsProperties
+  processing:
+    booking-attempts: 8            # tries when another payment changed the same account first (optimistic locking)
+    idempotency-lease: 30s         # an unfinished request older than this may be taken over by a retry

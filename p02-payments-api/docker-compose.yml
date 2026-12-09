@@ -67,6 +67,7 @@ services:
     volumes:
       - ./payments-service/target:/app:ro
     environment:
+      SPRING_PROFILES_ACTIVE: demo   # synthetic demo accounts (see DemoData)
       PAYMENTS_DB_URL: jdbc:postgresql://postgres:5432/payments
       PAYMENTS_DB_USER: payments
       PAYMENTS_DB_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}

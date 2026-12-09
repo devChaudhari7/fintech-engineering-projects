@@ -16,6 +16,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>An interface with default test methods, so the same checks run twice: on H2
  * ({@link SchemaOnH2Test}, fast) and on real PostgreSQL ({@link SchemaOnPostgresIT}). If a migration
  * used SQL that only one of them understands, one of the two would fail.
+ *
+ * <p>Account numbers here are technical ("SCHEMATEST01"): the database is shared with other tests that
+ * seed the demo accounts, and an IBAN they use would collide.
  */
 interface SchemaConstraintsContract {
 
@@ -75,27 +78,27 @@ interface SchemaConstraintsContract {
 
     @Test
     default void aNegativeBalanceIsRefused() {
-        assertThatThrownBy(() -> insertAccount("FR7699999000010000000000115", "-0.01"))
+        assertThatThrownBy(() -> insertAccount("SCHEMATEST01", "-0.01"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
     default void anAccountNumberCanExistOnlyOnce() {
-        insertAccount("FR7699999000010000000000212", "10.00");
-        assertThatThrownBy(() -> insertAccount("FR7699999000010000000000212", "20.00"))
+        insertAccount("SCHEMATEST02", "10.00");
+        assertThatThrownBy(() -> insertAccount("SCHEMATEST02", "20.00"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
     default void aLedgerEntryMustMoveMoney() {
-        long account = insertAccount("FR7699999000010000000000309", "10.00");
+        long account = insertAccount("SCHEMATEST03", "10.00");
         assertThatThrownBy(() -> insertEntry("P-1-1", account, "0.00"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
     default void theSamePostingCannotBeWrittenTwice() {
-        long account = insertAccount("FR7699999000010000000000406", "10.00");
+        long account = insertAccount("SCHEMATEST04", "10.00");
         insertEntry("P-2-1", account, "-5.00");
         assertThatThrownBy(() -> insertEntry("P-2-1", account, "-5.00"))
                 .isInstanceOf(DataIntegrityViolationException.class);

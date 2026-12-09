@@ -18,37 +18,64 @@ foreach ($t in @($writer, $reader)) {
             $c.iss, ($c.exp - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()))
 }
 
-# Synthetic accounts (made-up bank codes, valid check digits).
-$payment = @{
-    debtor                = @{ name = 'Alice Martin'; iban = 'FR76 9999 9000 0100 0000 0000 115'; bic = 'LEDGFRPPXXX' }
-    creditor              = @{ name = 'Bob Schmidt'; iban = 'DE59999999990000001001'; bic = 'TESTDEFFXXX' }
-    instructedAmount      = @{ value = '125.50'; currency = 'EUR' }
-    remittanceInformation = 'Invoice 2026-0042'
-} | ConvertTo-Json -Depth 5
+# Synthetic demo accounts (see DemoData): a made-up bank, valid check digits.
+#   FR..0115 = demo account 1 (EUR 1,000,000)   FR..3704 = account 37 (EUR 50.00)   FR..4092 = not held here
+function New-Payment([string]$DebtorIban, [string]$Amount) {
+    return @{
+        debtor                = @{ name = 'Alice Martin'; iban = $DebtorIban; bic = 'LEDGFRPPXXX' }
+        creditor              = @{ name = 'Bob Schmidt'; iban = 'DE59999999990000001001'; bic = 'TESTDEFFXXX' }
+        instructedAmount      = @{ value = $Amount; currency = 'EUR' }
+        remittanceInformation = 'Invoice 2026-0042'
+    } | ConvertTo-Json -Depth 5
+}
+function New-Key { return [guid]::NewGuid().ToString() }
+$payment = New-Payment 'FR76 9999 9000 0100 0000 0000 115' '125.50'
 
 Write-Host "`n== Submit and read a payment"
-$key = [guid]::NewGuid().ToString()
+$key = New-Key
 $created = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json $payment -Headers @{ 'Idempotency-Key' = $key }
-Write-Call 'POST /payments' $created '202'
+Write-Call 'POST /payments (201 booked, or 202 after the 16:00 cut-off)' $created '201|202'
 Write-Host ("      status={0} executionDate={1} Location={2} X-Correlation-Id={3}" -f $created.Json.status,
         $created.Json.executionDate, $created.Headers['Location'], $created.Headers['X-Correlation-Id'])
 $location = $created.Headers['Location']
 $read = Invoke-Api GET "$ApiUrl$location" -Token $reader
-Write-Call "GET $location as another client (not its payment)" $read '404'
+Write-Call "GET it as another client (not its payment)" $read '404'
 $own = Invoke-Api GET "$ApiUrl$location" -Token $writer
-Write-Call "GET $location as the owner" $own '200'
+Write-Call "GET it as the owner" $own '200'
+
+Write-Host "`n== Idempotency"
+$again = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json $payment -Headers @{ 'Idempotency-Key' = $key }
+Write-Call 'POST again with the same key and body: the stored answer' $again ([string]$created.Status)
+Write-Host ("      Idempotent-Replayed={0}  same paymentId={1}  same body={2}" -f $again.Headers['Idempotent-Replayed'],
+        ($again.Json.paymentId -eq $created.Json.paymentId), ($again.Body -eq $created.Body))
+$other = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json (New-Payment 'FR7699999000010000000000115' '99.00') -Headers @{ 'Idempotency-Key' = $key }
+Write-Call 'POST again with the same key and another amount' $other '409'
+Write-Host "      code=$($other.Json.code)"
+
+Write-Host "`n== Rejections carry ISO 20022 reason codes"
+# Before the cut-off a payment is booked at once, so a rejection is immediate (422). After it, nothing is
+# booked until the next business day, so the same payments are accepted (202) and rejected then.
+$booksNow = $created.Status -eq 201
+$rejected = if ($booksNow) { '422' } else { '202' }
+if (-not $booksNow) { Write-Host "      (after the cut-off: these wait for the next business day instead of failing now)" }
+$r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json (New-Payment 'FR7699999000010000000003704' '50.01') -Headers @{ 'Idempotency-Key' = (New-Key) }
+Write-Call 'POST EUR 50.01 from an account holding EUR 50.00' $r $rejected
+if ($r.Json.statusReason) { Write-Host "      statusReason=$($r.Json.statusReason)  Location=$($r.Headers['Location'])" }
+$r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json (New-Payment 'FR7699999000010000000004092' '10.00') -Headers @{ 'Idempotency-Key' = (New-Key) }
+Write-Call 'POST from a valid IBAN that this bank does not hold' $r $rejected
+if ($r.Json.statusReason) { Write-Host "      statusReason=$($r.Json.statusReason)" }
 
 Write-Host "`n== Errors are RFC 9457 problem details"
 $bad = $payment.Replace('DE59999999990000001001', 'DE59999999990000001002').Replace('"125.50"', '"12.345"')
-$r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json $bad -Headers @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+$r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json $bad -Headers @{ 'Idempotency-Key' = (New-Key) }
 Write-Call 'POST with a bad IBAN checksum and 3 decimals for EUR' $r '400'
 $r.Json.errors | ForEach-Object { Write-Host "      $($_.pointer): $($_.detail)" }
 $r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json $payment
 Write-Call 'POST without an Idempotency-Key' $r '400'
-$r = Invoke-Api POST "$ApiUrl/payments" -Json $payment -Headers @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+$r = Invoke-Api POST "$ApiUrl/payments" -Json $payment -Headers @{ 'Idempotency-Key' = (New-Key) }
 Write-Call 'POST without a token' $r '401'
 Write-Host "      WWW-Authenticate: $($r.Headers['WWW-Authenticate'])  code=$($r.Json.code)"
-$r = Invoke-Api POST "$ApiUrl/payments" -Token $reader -Json $payment -Headers @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+$r = Invoke-Api POST "$ApiUrl/payments" -Token $reader -Json $payment -Headers @{ 'Idempotency-Key' = (New-Key) }
 Write-Call 'POST with the read-only client' $r '403'
 Write-Host "      code=$($r.Json.code)  correlationId=$($r.Json.correlationId)"
 

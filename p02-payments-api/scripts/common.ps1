@@ -79,9 +79,9 @@ function Wait-Http([string]$Url, [int]$Seconds = 120) {
     throw "$Url did not answer 200 within $Seconds s (is the stack up? docker compose ps)"
 }
 
-# Prints one line per call: what was sent and what came back.
+# Prints one line per call: what was sent and what came back. $Expected may list choices: '201|202'.
 function Write-Call([string]$Label, $Result, [string]$Expected) {
-    $mark = if ([string]$Result.Status -eq $Expected) { 'ok ' } else { 'BAD' }
+    $mark = if ([string]$Result.Status -match "^($Expected)$") { 'ok ' } else { 'BAD' }
     Write-Host ("[{0}] {1,-58} -> {2} ({3} ms)" -f $mark, $Label, $Result.Status, $Result.Millis)
     if ($mark -eq 'BAD') { Write-Host "      expected $Expected, body: $($Result.Body)" -ForegroundColor Yellow; $script:Failures++ }
 }

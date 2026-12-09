@@ -2,6 +2,8 @@ package com.example.payments.support;
 
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -12,9 +14,15 @@ import org.testcontainers.utility.DockerImageName;
  * PostgreSQL takes seconds; sharing it keeps the build fast). {@code @ServiceConnection} tells Spring Boot
  * to point the datasource at the container's random port, user and password: no URLs in test config.
  * Testcontainers' helper container (Ryuk) removes it when the JVM exits.
+ *
+ * <p>Every IT trusts the local {@link TestIssuer} instead of Keycloak, and runs on a fixed business
+ * morning, so payments are booked at whatever hour or day the build runs.
  */
 @SpringBootTest
 public abstract class AbstractPostgresIT {
+
+    /** Wednesday 9 December 2026, 10:00 in Paris: a business day, before the 16:00 cut-off. */
+    public static final String BUSINESS_MORNING = "2026-12-09T10:00:00+01:00";
 
     @ServiceConnection
     protected static final PostgreSQLContainer<?> POSTGRES =
@@ -22,5 +30,12 @@ public abstract class AbstractPostgresIT {
 
     static {
         POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void commonSettings(DynamicPropertyRegistry registry) {
+        registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> TestIssuer.ISSUER);
+        registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", TestIssuer.shared()::jwkSetUri);
+        registry.add("payments.execution.business-clock-start", () -> BUSINESS_MORNING);
     }
 }

@@ -7,6 +7,8 @@ import com.example.payments.config.SecurityConfig;
 import com.example.payments.domain.Payment;
 import com.example.payments.domain.PaymentInstruction;
 import com.example.payments.processing.PaymentService;
+import com.example.payments.processing.SubmissionResult;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.example.payments.support.TestData;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
@@ -19,6 +21,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -31,6 +34,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -84,6 +88,9 @@ class PaymentControllerTest {
     @Autowired
     MockMvc mvc;
 
+    @Autowired
+    ObjectMapper json;
+
     @MockitoBean
     PaymentService payments;
 
@@ -91,7 +98,8 @@ class PaymentControllerTest {
 
     @Test
     void acceptsAValidPaymentAndNormalisesIt() throws Exception {
-        when(payments.submit(any(), any())).thenAnswer(call -> storedPayment(call.getArgument(0), call.getArgument(1)));
+        when(payments.submit(any(), any(), any())).thenAnswer(call -> new SubmissionResult(202, PAYMENT_ID,
+                json.writeValueAsString(PaymentResponse.from(storedPayment(call.getArgument(0), call.getArgument(2)))), false));
 
         submit(with(validRequest(), "debtor.iban", TestData.DEBTOR_IBAN_PRINTED), writer())
                 .andExpect(status().isAccepted())
@@ -104,7 +112,7 @@ class PaymentControllerTest {
                 .andExpect(jsonPath("$.statusReason").doesNotExist());
 
         ArgumentCaptor<PaymentInstruction> instruction = ArgumentCaptor.forClass(PaymentInstruction.class);
-        verify(payments).submit(eq("payments-client"), instruction.capture());
+        verify(payments).submit(eq("payments-client"), any(), instruction.capture());
         assertThat(instruction.getValue().debtor().iban().value()).isEqualTo(DEBTOR_IBAN);
         assertThat(instruction.getValue().amount()).isEqualTo(Money.of("125.5", "EUR"));
         assertThat(instruction.getValue().requestedExecutionDate()).isNull();
@@ -132,7 +140,7 @@ class PaymentControllerTest {
                         "#/instructedAmount/value", "#/remittanceInformation", "#/requestedExecutionDate")))
                 .andExpect(jsonPath("$.errors[1].detail").value(containsString("mod-97")))
                 .andExpect(jsonPath("$.errors[4].detail").value("must not be in the past (today is 2026-12-09 in Europe/Paris)"));
-        verify(payments, never()).submit(any(), any());
+        verify(payments, never()).submit(any(), any(), any());
     }
 
     @ParameterizedTest(name = "{0} = {1}")
@@ -241,7 +249,7 @@ class PaymentControllerTest {
         mvc.perform(request)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("PAY-400-IDEMPOTENCY-KEY"));
-        verify(payments, never()).submit(any(), any());
+        verify(payments, never()).submit(any(), any(), any());
     }
 
     // ---------------------------------------------------------------- security: 401 and 403 as problem details
@@ -273,7 +281,7 @@ class PaymentControllerTest {
                 .andExpect(header().string("WWW-Authenticate", containsString("insufficient_scope")))
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("PAY-403-FORBIDDEN"));
-        verify(payments, never()).submit(any(), any());
+        verify(payments, never()).submit(any(), any(), any());
     }
 
     @Test
@@ -338,6 +346,60 @@ class PaymentControllerTest {
         mvc.perform(get("/payments/" + PAYMENT_ID).with(reader()).header("X-Correlation-Id", "x\r\nERROR forged"))
                 .andExpect(header().string("X-Correlation-Id", matchesPattern("[0-9a-f-]{36}")))
                 .andExpect(header().string("X-Correlation-Id", not(startsWith("x"))));
+    }
+
+    // ---------------------------------------------------------------- outcomes and idempotency answers
+
+    @Test
+    void aBookedPaymentIs201AndAReplayIsMarkedAsOne() throws Exception {
+        when(payments.submit(any(), any(), any()))
+                .thenReturn(new SubmissionResult(201, PAYMENT_ID, "{\"status\":\"BOOKED\"}", true));
+
+        submit(validRequest(), writer())
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Location", "/payments/" + PAYMENT_ID))
+                .andExpect(header().string("Idempotent-Replayed", "true"))
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(content().json("{\"status\":\"BOOKED\"}", true));
+    }
+
+    @Test
+    void aRejectedPaymentIs422ProblemDetailWithItsLocation() throws Exception {
+        String problem = "{\"status\":422,\"code\":\"PAY-422-REJECTED\",\"statusReason\":\"AM04: insufficient funds\"}";
+        when(payments.submit(any(), any(), any())).thenReturn(new SubmissionResult(422, PAYMENT_ID, problem, false));
+
+        submit(validRequest(), writer())
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(header().string("Location", "/payments/" + PAYMENT_ID))
+                .andExpect(header().doesNotExist("Idempotent-Replayed"))
+                .andExpect(jsonPath("$.statusReason").value("AM04: insufficient funds"));
+    }
+
+    @Test
+    void aKeyStillInProgressIs409WithRetryAfter() throws Exception {
+        HttpHeaders retry = new HttpHeaders();
+        retry.set(HttpHeaders.RETRY_AFTER, "1");
+        when(payments.submit(any(), any(), any())).thenThrow(new ApiProblemException(Problem.REQUEST_IN_PROGRESS,
+                "still being processed", Map.of("paymentId", PAYMENT_ID), retry));
+
+        submit(validRequest(), writer())
+                .andExpect(status().isConflict())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("PAY-409-IN-PROGRESS"))
+                .andExpect(jsonPath("$.paymentId").value(PAYMENT_ID.toString()));
+    }
+
+    @Test
+    void aKeyReusedForAnotherPaymentIs409() throws Exception {
+        when(payments.submit(any(), any(), any())).thenThrow(new ApiProblemException(
+                Problem.IDEMPOTENCY_KEY_REUSED, "This Idempotency-Key was already used for a different payment."));
+
+        submit(validRequest(), writer())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAY-409-KEY-REUSED"))
+                .andExpect(jsonPath("$.correlationId").exists());
     }
 
     // ---------------------------------------------------------------- helpers

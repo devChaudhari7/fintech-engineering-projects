@@ -1,5 +1,12 @@
 package com.example.payments.api;
 
+import com.example.ledger.model.Money;
+import com.example.payments.config.DemoData;
+import com.example.payments.domain.AccountEntity;
+import com.example.payments.domain.AccountKind;
+import com.example.payments.domain.AccountRepository;
+import org.junit.jupiter.api.BeforeEach;
+
 import com.example.payments.support.TestData;
 import com.example.payments.support.TestIssuer;
 import com.nimbusds.jwt.PlainJWT;
@@ -49,20 +56,41 @@ class TokenValidationTest {
     static void trustTheTestIssuer(DynamicPropertyRegistry registry) {
         registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> TestIssuer.ISSUER);
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", ISSUER::jwkSetUri);
+        // A business morning, so the payment is booked whatever time the build runs.
+        registry.add("payments.execution.business-clock-start", () -> "2026-12-09T10:00:00+01:00");
     }
+
+    /** A debtor account only this test class uses. */
+    private static final String PAYER = DemoData.frenchIban(10);
 
     @Autowired
     MockMvc mvc;
 
+    @Autowired
+    AccountRepository accounts;
+
+    /** H2 is shared by every test context in the JVM: add what this test needs if it is missing. */
+    @BeforeEach
+    void accountsExist() {
+        if (accounts.findByAccountNumber(PAYER).isEmpty()) {
+            accounts.save(AccountEntity.open(PAYER, "Token Test", AccountKind.CUSTOMER,
+                    Money.of("1000000.00", "EUR"), java.time.Instant.now()));
+        }
+        if (accounts.findByAccountNumber("CLEARINGEUR").isEmpty()) {
+            accounts.save(AccountEntity.open("CLEARINGEUR", "Clearing EUR", AccountKind.CLEARING,
+                    Money.of("0.00", "EUR"), java.time.Instant.now()));
+        }
+    }
+
     @Test
     void aPaymentIsVisibleToTheClientThatSubmittedItAndToNoOtherClient() throws Exception {
         String location = submit(ISSUER.token(WRITER, READ_WRITE))
-                .andExpect(status().isAccepted())
+                .andExpect(status().isCreated())
                 .andReturn().getResponse().getHeader("Location");
 
         mvc.perform(get(location).header(HttpHeaders.AUTHORIZATION, "Bearer " + ISSUER.token(WRITER, READ_WRITE)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("RECEIVED"));
+                .andExpect(jsonPath("$.status").value("BOOKED"));
         // A valid token of another client of the same realm: the payment exists, but not for this client.
         mvc.perform(get(location).header(HttpHeaders.AUTHORIZATION, "Bearer " + ISSUER.token(READER, "payments:read")))
                 .andExpect(status().isNotFound())
@@ -110,6 +138,6 @@ class TokenValidationTest {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(TestData.validRequestJson()));
+                .content(TestData.with(TestData.validRequest(), "debtor.iban", PAYER).toString()));
     }
 }
