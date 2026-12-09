@@ -1,5 +1,7 @@
 # Grafana loads every dashboard JSON in /etc/grafana/dashboards (infra/grafana/dashboards in the repo).
 # The files are the source of truth: a change made in the UI is not saved; export it to the file instead.
+# Grafana reads them at startup. After editing one, run: docker compose restart grafana
+# (on Docker Desktop for Windows it did not notice the edited file by itself).
 apiVersion: 1
 
 providers:
