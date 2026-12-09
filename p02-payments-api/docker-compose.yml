@@ -51,6 +51,36 @@ services:
       timeout: 3s
       retries: 40
 
+  # The event broker: one Kafka node in KRaft mode (it is its own controller, no ZooKeeper). Services in
+  # Docker reach it as kafka:9092; tools on this machine as localhost:19092. Its data lives in the
+  # container: "docker compose down" deletes the events (the outbox in PostgreSQL keeps what was sent).
+  kafka:
+    image: apache/kafka:4.1.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # A single broker cannot keep 3 copies of Kafka's own internal topics.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # The service creates its topics with the partitions it needs; a mistyped topic name must fail
+      # instead of quietly creating a new, empty topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    ports:
+      - "127.0.0.1:19092:19092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 15s
+      retries: 30
+
   # Our own services run straight from the jars `mvn verify` built, on a stock Java runtime image.
   # (Project 3 replaces this with a proper image built by a Dockerfile.)
   core-banking:
@@ -74,6 +104,7 @@ services:
       PAYMENTS_JWT_ISSUER_URI: http://localhost:8180/realms/payments
       PAYMENTS_JWT_JWK_SET_URI: http://keycloak:8080/realms/payments/protocol/openid-connect/certs
       PAYMENTS_CORE_BANKING_URL: http://core-banking:8099
+      PAYMENTS_KAFKA_BOOTSTRAP: kafka:9092
       # The breaker experiment restarts the service with this set to false (scripts/breaker-experiment.ps1).
       PAYMENTS_CIRCUIT_BREAKER_ENABLED: ${PAYMENTS_CIRCUIT_BREAKER_ENABLED:-true}
     ports:
@@ -86,6 +117,29 @@ services:
         condition: service_healthy
       core-banking:
         condition: service_started
+      kafka:
+        condition: service_healthy
+
+  # The end-of-day job: the same jar, started with the profile "eod". It runs once, then exits with
+  # 0 (day closed), 3 (closed, but payments are still waiting: a person must look) or 1 (failed: run it
+  # again, it resumes at the step that failed). Not started by "docker compose up". Run with
+  #   docker compose --profile tools run --rm eod                                          today, Paris time
+  #   docker compose --profile tools run --rm -e PAYMENTS_EOD_BUSINESS_DATE=2026-12-09 eod   another day
+  eod:
+    image: eclipse-temurin:21-jre
+    profiles: ["tools"]
+    command: ["java", "-jar", "/app/payments-service.jar"]
+    volumes:
+      - ./payments-service/target:/app:ro
+    environment:
+      SPRING_PROFILES_ACTIVE: eod
+      PAYMENTS_DB_URL: jdbc:postgresql://postgres:5432/payments
+      PAYMENTS_DB_USER: payments
+      PAYMENTS_DB_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+      PAYMENTS_EOD_BUSINESS_DATE: ${PAYMENTS_EOD_BUSINESS_DATE:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # Load tests only: not started by "docker compose up". Run with
   #   docker compose --profile tools run --rm k6 run /load/<script>.js

@@ -79,6 +79,28 @@ function Wait-Http([string]$Url, [int]$Seconds = 120) {
     throw "$Url did not answer 200 within $Seconds s (is the stack up? docker compose ps)"
 }
 
+# Runs one SQL statement in the Compose PostgreSQL; returns the rows as lines, columns separated by a space.
+function Invoke-Sql([string]$Sql) {
+    Push-Location $script:ProjectRoot
+    try { Invoke-Docker compose exec -T postgres psql -U payments -d payments -tA -F ' ' -c $Sql }
+    finally { Pop-Location }
+}
+
+# Runs the end-of-day job once (the "eod" service) and returns its exit code and output lines. Not
+# Invoke-Docker: exit code 3 ("closed, payments still waiting") is an answer here, not a failure.
+function Invoke-EndOfDay {
+    Push-Location $script:ProjectRoot
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = & docker compose --profile tools run --rm eod 2>&1 | ForEach-Object { "$_" }
+        return [pscustomobject]@{ Code = $LASTEXITCODE; Lines = $lines }
+    } finally {
+        $ErrorActionPreference = $previous
+        Pop-Location
+    }
+}
+
 # Runs docker with the given arguments and throws if it fails. Docker writes its progress lines to stderr;
 # Windows PowerShell 5.1 turns redirected stderr lines into errors (which stop a script running with
 # ErrorActionPreference Stop), so here they are passed on as plain text instead.

@@ -3,6 +3,7 @@ package com.example.payments.config;
 import com.example.payments.api.SecurityProblemHandler;
 import jakarta.servlet.DispatcherType;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.security.oauth2.resource.OAuth2ResourceServerProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -38,8 +39,12 @@ import java.util.List;
  *   <li>health, info and prometheus on the management port: open, so probes and Prometheus need no token;</li>
  *   <li>POST /payments: scope payments:write; GET /payments/{id}: scope payments:read.</li>
  * </ul>
+ *
+ * <p>Only in the web application: the end-of-day batch process (profile "eod") runs the same code without
+ * a web server, so it has no requests to protect (and Spring Boot then provides no HttpSecurity).
  */
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfig {
 
     /** Spring turns each scope in the token's "scope" claim into an authority with this prefix. */

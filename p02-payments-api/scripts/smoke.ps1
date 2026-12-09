@@ -84,8 +84,8 @@ try {
     $chaos = Invoke-Api PUT "$CoreBankingUrl/admin/chaos" -Json '{"delayMs":20,"jitterMs":10,"failureRate":0.0}'
     Write-Call 'PUT core banking chaos: healthy again' $chaos '200'
 }
-# The job leaves a payment alone for the 30 s idempotency lease (its request might still be running), then
-# runs every 5 s.
+# The job leaves a payment alone for the 30 s idempotency lease (its request might still be running); it
+# looks for waiting payments every 2 s.
 $waited = [Diagnostics.Stopwatch]::StartNew()
 $finalState = if ($booksNow) { 'BOOKED' } else { 'VALIDATED' }
 do {
@@ -109,6 +109,38 @@ Write-Host "      WWW-Authenticate: $($r.Headers['WWW-Authenticate'])  code=$($r
 $r = Invoke-Api POST "$ApiUrl/payments" -Token $reader -Json $payment -Headers @{ 'Idempotency-Key' = (New-Key) }
 Write-Call 'POST with the read-only client' $r '403'
 Write-Host "      code=$($r.Json.code)  correlationId=$($r.Json.correlationId)"
+
+Write-Host "`n== Events: every payment above wrote a PaymentCreated event into the outbox, in its own transaction"
+# The relay sends the outbox to Kafka every 500 ms; the reporting consumer counts each event once.
+$watch = [Diagnostics.Stopwatch]::StartNew()
+do {
+    $row = (Invoke-Sql ("select (select count(*) from outbox_event), (select count(*) from outbox_event" +
+            " where published_at is null), (select coalesce(sum(payment_count), 0) from payment_daily_totals)")) -split ' '
+    $events, $pending, $counted = [int]$row[0], [int]$row[1], [int]$row[2]
+    if ($pending -eq 0 -and $counted -eq $events) { break }
+    Start-Sleep -Milliseconds 500
+} while ($watch.Elapsed.TotalSeconds -lt 30)
+$mark = if ($pending -eq 0 -and $counted -eq $events) { 'ok ' } else { $Failures++; 'BAD' }
+Write-Host ("[{0}] outbox: {1} event(s), {2} not sent yet; the daily totals count {3} payment(s)" -f $mark, $events,
+        $pending, $counted)
+Write-Host "      The first event on the topic, read with Kafka's own console consumer (headers, key, value):"
+Push-Location $ProjectRoot
+try {
+    Invoke-Docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:19092 `
+            --topic payments.payment-created --from-beginning --max-messages 1 --timeout-ms 15000 `
+            --property print.headers=true --property print.key=true |
+        Where-Object { $_ -match 'PaymentCreated' } | ForEach-Object { Write-Host "      $_" }
+} finally { Pop-Location }
+
+Write-Host "`n== End of day: the same jar as a one-shot batch job (scheduled after the 16:00 cut-off; run now as a demo)"
+foreach ($run in 'first run', 'second run for the same date') {
+    $eod = Invoke-EndOfDay
+    $eod.Lines | Where-Object { $_.StartsWith('{') } | ForEach-Object { ($_ | ConvertFrom-Json).message } |
+        Where-Object { $_ -like 'end of day*' } | ForEach-Object { Write-Host "      $_" }
+    $mark = if ($eod.Code -in 0, 3) { 'ok ' } else { $Failures++; 'BAD' }
+    Write-Host ("[{0}] {1}: exit code {2}  (0 day closed, 3 closed but payments still waiting, 1 failed)" -f $mark,
+            $run, $eod.Code)
+}
 
 Write-Host ""
 if ($Failures -gt 0) { Write-Host "$Failures unexpected result(s)" -ForegroundColor Red; exit 1 }

@@ -6,7 +6,7 @@ import com.example.payments.domain.AccountEntity;
 import com.example.payments.domain.AccountRepository;
 import com.example.payments.domain.PaymentInstruction;
 import com.example.payments.domain.PaymentInstruction.Party;
-import com.example.payments.support.AbstractPostgresIT;
+import com.example.payments.support.AbstractIntegrationIT;
 import com.example.payments.support.TestData;
 import com.example.payments.support.TestIssuer;
 import com.example.payments.validation.Bic;
@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("demo")
-class OptimisticLockingIT extends AbstractPostgresIT {
+class OptimisticLockingIT extends AbstractIntegrationIT {
 
     @Autowired
     AccountRepository accounts;

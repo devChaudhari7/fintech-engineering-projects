@@ -1,7 +1,7 @@
 package com.example.payments.api;
 
 import com.example.payments.config.DemoData;
-import com.example.payments.support.AbstractPostgresIT;
+import com.example.payments.support.AbstractIntegrationIT;
 import com.example.payments.support.TestData;
 import com.example.payments.support.TestIssuer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("demo")
-class PaymentApiIT extends AbstractPostgresIT {
+class PaymentApiIT extends AbstractIntegrationIT {
 
     static final int CONCURRENT = 16;
 

@@ -9,7 +9,7 @@ import com.example.payments.domain.PaymentInstruction;
 import com.example.payments.domain.PaymentInstruction.Party;
 import com.example.payments.domain.PaymentRepository;
 import com.example.payments.domain.PaymentStatus;
-import com.example.payments.support.AbstractPostgresIT;
+import com.example.payments.support.AbstractIntegrationIT;
 import com.example.payments.support.StubCoreBanking;
 import com.example.payments.support.TestData;
 import com.example.payments.support.TestIssuer;
@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("demo")
-class CatchUpRaceIT extends AbstractPostgresIT {
+class CatchUpRaceIT extends AbstractIntegrationIT {
 
     @Autowired
     PaymentService service;

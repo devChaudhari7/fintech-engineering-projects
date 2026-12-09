@@ -19,7 +19,30 @@ spring:
       # order, so they cannot deadlock each other.
       hibernate.order_updates: true
   flyway:
-    locations: classpath:db/migration/common
+    # Shared scripts, plus the folder for this database ({vendor} = postgresql or h2) where SQL differs.
+    locations: classpath:db/migration/common,classpath:db/migration/{vendor}
+  kafka:
+    bootstrap-servers: ${PAYMENTS_KAFKA_BOOTSTRAP:localhost:19092}
+    producer:
+      acks: all                    # "sent" means every in-sync replica has the event, not just the leader
+      properties:
+        enable.idempotence: true   # a send retried after a lost acknowledgement is not stored twice
+        max.block.ms: 5000         # send() gives up after 5 s when Kafka is unreachable (default 60 s)
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+    consumer:
+      auto-offset-reset: earliest  # a new consumer group starts from the oldest event, not from "now"
+    listener:
+      ack-mode: record             # commit the read position after each event is handled
+  batch:
+    jdbc:
+      initialize-schema: never     # Flyway creates the BATCH_* tables (V4)
+    job:
+      enabled: false               # the end-of-day job runs only when asked to (profile "eod")
+  task:
+    scheduling:
+      pool:
+        size: 2                    # catch-up job + outbox relay: a slow Kafka cannot delay the catch-up
   jackson:
     deserialization:
       fail-on-unknown-properties: true   # a typo such as "remitanceInformation" is an error, not silently dropped
@@ -89,3 +112,13 @@ payments:
   scheduling:
     enabled: ${PAYMENTS_SCHEDULING_ENABLED:true}
     catch-up-every: 2s             # pause between two runs of the catch-up job
+  events:
+    payment-created-topic: payments.payment-created
+    partitions: 3                  # up to 3 consumers of one group can share the work
+    replication-factor: 1          # one broker locally; 3 in production, so a broker can fail
+  outbox:
+    relay-every: 500ms             # pause between two runs of the relay
+    batch-size: 100                # events per run
+    send-timeout: 10s              # a run waits at most this long for Kafka's acknowledgements
+  eod:
+    business-date: ${PAYMENTS_EOD_BUSINESS_DATE:}   # empty = today in Paris; a date closes that day instead

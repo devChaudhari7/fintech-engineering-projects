@@ -1,5 +1,10 @@
 package com.example.payments.support;
 
+import com.example.ledger.model.Money;
+import com.example.payments.domain.PaymentInstruction;
+import com.example.payments.domain.PaymentInstruction.Party;
+import com.example.payments.validation.Bic;
+import com.example.payments.validation.Iban;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -19,6 +24,14 @@ public final class TestData {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private TestData() {
+    }
+
+    /** The same payment as {@link #validRequest()}, already parsed: what the service receives. */
+    public static PaymentInstruction instruction(String amount) {
+        return new PaymentInstruction(
+                new Party("Alice Martin", Iban.parse(DEBTOR_IBAN), new Bic(DEBTOR_BIC)),
+                new Party("Bob Schmidt", Iban.parse(CREDITOR_IBAN), new Bic(CREDITOR_BIC)),
+                Money.of(amount, "EUR"), "Invoice 2026-0042", null);
     }
 
     /** A valid POST /payments body as a JSON tree, so a test can change one field before sending it. */

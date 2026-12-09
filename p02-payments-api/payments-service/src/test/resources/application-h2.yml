@@ -5,6 +5,11 @@ spring:
     url: jdbc:h2:mem:payments;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
     username: sa
     password: ""
+  kafka:
+    admin:
+      auto-create: false   # no Kafka in unit tests: do not spend 30 s trying to create the topics
+    listener:
+      auto-startup: false  # and no consumer polling a broker that is not there
 
 payments:
   scheduling:

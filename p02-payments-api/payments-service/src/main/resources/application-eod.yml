@@ -1,0 +1,14 @@
+# Profile "eod": the same jar as a one-shot batch process. It runs the end-of-day job (EndOfDayRunner),
+# then exits with the job's exit code. Nothing else may run meanwhile.
+spring:
+  main:
+    web-application-type: none     # no Tomcat, no port: a batch process serves no requests
+  kafka:
+    admin:
+      auto-create: false           # the job does not use Kafka: do not wait for it at startup
+    listener:
+      auto-startup: false          # and do not consume events
+
+payments:
+  scheduling:
+    enabled: false                 # no catch-up job or outbox relay inside the batch process

@@ -11,6 +11,7 @@ import com.example.payments.domain.Payment;
 import com.example.payments.domain.PaymentInstruction;
 import com.example.payments.domain.PaymentRepository;
 import com.example.payments.domain.PaymentStatus;
+import com.example.payments.events.OutboxWriter;
 import com.example.payments.idempotency.IdempotencyRecord;
 import com.example.payments.idempotency.IdempotencyStore;
 import com.example.payments.idempotency.RequestFingerprint;
@@ -41,7 +42,8 @@ import java.util.function.Supplier;
  * Takes a payment from RECEIVED to BOOKED (or REJECTED), exactly once per idempotency key.
  *
  * <pre>
- *   T1  claim the key + store the payment as RECEIVED          one transaction: both or neither
+ *   T1  claim the key + store the payment as RECEIVED          one transaction: all or nothing
+ *       + its PaymentCreated event in the outbox
  *       ask core banking about the debtor account              no transaction: a slow answer holds no DB connection
  *   T2  validate, book + store the answer with the key         one transaction: both or neither
  * </pre>
@@ -66,6 +68,7 @@ public class PaymentService {
     private final IdempotencyStore idempotency;
     private final CoreBankingClient coreBanking;
     private final Booking booking;
+    private final OutboxWriter outbox;
     private final SubmissionResponses responses;
     private final CutOffPolicy cutOff;
     private final ProcessingProperties settings;
@@ -75,13 +78,14 @@ public class PaymentService {
     private final Counter bookingGaveUp;
 
     public PaymentService(PaymentRepository payments, IdempotencyStore idempotency, CoreBankingClient coreBanking,
-                          Booking booking, SubmissionResponses responses, CutOffPolicy cutOff,
+                          Booking booking, OutboxWriter outbox, SubmissionResponses responses, CutOffPolicy cutOff,
                           ProcessingProperties settings, Clock clock, PlatformTransactionManager transactions,
                           MeterRegistry meters) {
         this.payments = payments;
         this.idempotency = idempotency;
         this.coreBanking = coreBanking;
         this.booking = booking;
+        this.outbox = outbox;
         this.responses = responses;
         this.cutOff = cutOff;
         this.settings = settings;
@@ -166,8 +170,9 @@ public class PaymentService {
         LocalDate executionDate = cutOff.executionDate(requested, now);
         tx.executeWithoutResult(status -> {
             idempotency.claim(clientId, key, fingerprint, paymentId, now);
-            payments.save(Payment.received(paymentId, clientId, instruction, requested, executionDate,
-                    MDC.get(CorrelationIdFilter.MDC_KEY), now));
+            Payment payment = payments.save(Payment.received(paymentId, clientId, instruction, requested,
+                    executionDate, MDC.get(CorrelationIdFilter.MDC_KEY), now));
+            outbox.paymentCreated(payment, now);
         });
         // Iban.toString() is masked, so this line never holds a full account number.
         log.info("payment {} received: {} from {} to {}, execution date {}", paymentId, instruction.amount(),
