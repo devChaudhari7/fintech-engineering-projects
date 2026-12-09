@@ -1,0 +1,3 @@
+# Output of the measurement scripts (k6 summaries, Prometheus extracts). The README records the numbers;
+# the scripts in scripts/ reproduce them.
+results/

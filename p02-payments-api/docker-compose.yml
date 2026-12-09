@@ -1,0 +1,54 @@
+# The local stack. First `mvn clean verify` (builds the jars), then:
+#   docker compose up -d        start everything
+#   docker compose ps           see what runs
+#   docker compose down         stop (add -v to also delete the database volume)
+#
+# Every published port is bound to 127.0.0.1, so nothing here is reachable from other machines.
+name: p02-payments
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+    ports:
+      # 15432 on the host: 5432 and 5433 are already used by local PostgreSQL installs on this machine.
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Our own services run straight from the jars `mvn verify` built, on a stock Java runtime image.
+  # (Project 3 replaces this with a proper image built by a Dockerfile.)
+  core-banking:
+    image: eclipse-temurin:21-jre
+    command: ["java", "-jar", "/app/core-banking-fake.jar"]
+    volumes:
+      - ./core-banking-fake/target:/app:ro
+    ports:
+      - "127.0.0.1:8099:8099"
+
+  payments:
+    image: eclipse-temurin:21-jre
+    command: ["java", "-jar", "/app/payments-service.jar"]
+    volumes:
+      - ./payments-service/target:/app:ro
+    environment:
+      PAYMENTS_DB_URL: jdbc:postgresql://postgres:5432/payments
+      PAYMENTS_DB_USER: payments
+      PAYMENTS_DB_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+    ports:
+      - "127.0.0.1:8080:8080"   # the API
+      - "127.0.0.1:9091:9091"   # actuator: health and metrics
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:

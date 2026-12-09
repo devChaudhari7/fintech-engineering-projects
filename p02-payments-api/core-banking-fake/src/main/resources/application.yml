@@ -1,0 +1,39 @@
+server:
+  port: 8099
+
+spring:
+  application:
+    name: core-banking-fake
+  threads:
+    virtual:
+      # Each request runs on a virtual thread. When the fake is told to be slow, thousands of calls can
+      # wait here cheaply: the slow dependency must not run out of threads itself, or the experiment
+      # would measure the wrong thing.
+      enabled: true
+
+fake:
+  chaos:
+    delay-ms: 20          # a healthy core banking answers in about 20-30 ms
+    jitter-ms: 10
+    failure-rate: 0.0
+  # Synthetic accounts from the payments service's demo data (db/demo/R__demo_accounts.sql).
+  blocked-accounts:
+    - FR7699999000010000000003801
+  closed-accounts:
+    - FR7699999000010000000003995
+  unknown-accounts: []
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  structured:
+    format:
+      # One JSON object per log line (Elastic Common Schema), ready for Splunk or Elastic.
+      console: ecs

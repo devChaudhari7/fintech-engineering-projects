@@ -1,0 +1,7 @@
+# Profile "h2": an in-memory H2 database in PostgreSQL compatibility mode, for fast tests that need SQL
+# but not PostgreSQL itself. The same Flyway scripts run here, which also proves they are portable.
+spring:
+  datasource:
+    url: jdbc:h2:mem:payments;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
