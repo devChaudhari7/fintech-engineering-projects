@@ -27,12 +27,23 @@ COPY p02-payments-api/payments-service/pom.xml  ./payments-service/pom.xml
 # ledger-core is built in this same reactor, not downloaded, so it is left out of the download list.
 RUN mvn -B -ntp -q dependency:go-offline -DexcludeGroupIds=com.example
 
-# Then the code. -Dmaven.test.skip=true: the tests already ran in the pipeline's verify job (432 of them,
-# on real PostgreSQL and Kafka); running them again here would need Docker inside Docker.
+# Then the code. -Dmaven.test.skip=true: the tests run in the pipeline's verify job, on real PostgreSQL and
+# Kafka; running them here would need Docker inside Docker.
 COPY p01-ledger-core/src                    /src/p01-ledger-core/src
 COPY p02-payments-api/core-banking-fake/src ./core-banking-fake/src
 COPY p02-payments-api/payments-service/src  ./payments-service/src
 RUN mvn -B -ntp -q -Dmaven.test.skip=true package
+
+# ---------- The payments-service jar, on its own ----------
+# A local build (and Compose) takes it from the build stage above. The pipeline replaces this whole stage
+# with the jar its verify job built and tested:
+#   docker build --build-context payments-service-jar=<folder holding payments-service.jar> ...
+# When a build context and a stage have the same name, the context wins; nothing then needs the build
+# stage, so it does not run. Two reasons: the image holds exactly the jar that passed the tests (build
+# once, promote the same artifact), and the pipeline's image job downloads nothing from Maven Central,
+# which rate-limits GitHub's shared runners (HTTP 429 in the dependency download above, 2026-12-09).
+FROM scratch AS payments-service-jar
+COPY --from=build /src/p02-payments-api/payments-service/target/payments-service.jar /payments-service.jar
 
 # ---------- Stage 2: the runtime base, shared by both services ----------
 FROM eclipse-temurin:21.0.13.1_2-jre-resolute@sha256:894c3a4a5504a844f6b51d2c6c4b15cff27b5a87641cb8d2d89c810a82782be2 AS runtime
@@ -73,7 +84,7 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=3 \
 
 # ---------- Final stage: the payments service (last, so it is the default target) ----------
 FROM runtime AS payments-service
-COPY --from=build /src/p02-payments-api/payments-service/target/payments-service.jar /app/app.jar
+COPY --from=payments-service-jar /payments-service.jar /app/app.jar
 # 8080: the API. 9091: Actuator (health, metrics) on its own port and threads.
 EXPOSE 8080 9091
 # Docker's own health status (docker ps, Compose "service_healthy"). It asks the readiness group on the
