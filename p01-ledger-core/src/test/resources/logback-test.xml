@@ -1,0 +1,16 @@
+<configuration>
+    <!-- logback-test.xml wins over logback.xml while tests run, so tests never write logs/transfers.log. -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] corrId=%X{corrId:--} %logger{0} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- The suite posts more than 25,000 transfers. TransferLoggingTest switches this logger back on and
+         checks every line it writes, so the console stays readable without leaving logging untested. -->
+    <logger name="com.example.ledger.service.TransferService" level="OFF"/>
+
+    <root level="WARN">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

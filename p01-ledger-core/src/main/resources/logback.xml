@@ -1,0 +1,33 @@
+<configuration>
+    <!-- Where the transfer log goes. `mvn exec:java` sets ledger.log.dir to <project>/logs (see pom.xml);
+         started any other way, the log falls back to ./logs. -->
+    <property name="LOG_DIR" value="${ledger.log.dir:-logs}"/>
+
+    <!-- The console only shows problems (WARN and above); the simulation prints its own report. -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>WARN</level>
+        </filter>
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] corrId=%X{corrId:--} %logger{0} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- One INFO line per transfer. %X{corrId} prints the correlation id TransferService puts in the MDC,
+         so one search for an id returns every line of that request. -->
+    <appender name="TRANSFERS" class="ch.qos.logback.core.FileAppender">
+        <file>${LOG_DIR}/transfers.log</file>
+        <append>false</append>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] corrId=%X{corrId:--} %logger{0} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <logger name="com.example.ledger.service.TransferService" level="INFO">
+        <appender-ref ref="TRANSFERS"/>
+    </logger>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>
