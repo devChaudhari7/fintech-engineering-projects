@@ -1,0 +1,14 @@
+# Grafana reads this at startup: the Prometheus of this stack becomes the default data source.
+# A fixed uid, so the dashboard JSON can name it.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy                  # Grafana's server calls Prometheus, not the browser
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5s             # the scrape interval: Grafana never asks for finer steps than this

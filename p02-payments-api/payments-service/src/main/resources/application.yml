@@ -42,7 +42,7 @@ spring:
   task:
     scheduling:
       pool:
-        size: 2                    # catch-up job + outbox relay: a slow Kafka cannot delay the catch-up
+        size: 3                    # catch-up job, outbox relay, backlog metrics: one stuck task cannot delay the others
   jackson:
     deserialization:
       fail-on-unknown-properties: true   # a typo such as "remitanceInformation" is an error, not silently dropped
@@ -85,6 +85,12 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+    distribution:
+      # Latency buckets for every endpoint, so Prometheus can compute percentiles (histogram_quantile) and
+      # the alert can count the answers given within 1 s (the le="1.0" bucket). A short fixed list on
+      # purpose: each bucket is one more time series per endpoint, method and status.
+      slo:
+        http.server.requests: 5ms,10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s,10s
 
 logging:
   structured:
@@ -120,5 +126,7 @@ payments:
     relay-every: 500ms             # pause between two runs of the relay
     batch-size: 100                # events per run
     send-timeout: 10s              # a run waits at most this long for Kafka's acknowledgements
+  monitoring:
+    refresh-every: 10s             # how often the backlog gauges re-read the database (BacklogMetrics)
   eod:
     business-date: ${PAYMENTS_EOD_BUSINESS_DATE:}   # empty = today in Paris; a date closes that day instead

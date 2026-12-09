@@ -1,4 +1,5 @@
-# A guided tour of the running API: tokens from Keycloak, then the main success and error cases.
+# A guided tour of the running stack: tokens from Keycloak, the main success and error cases, the
+# events, the end-of-day job, and the monitoring (Prometheus, alert rules, Grafana).
 #   docker compose up -d
 #   .\scripts\smoke.ps1
 # Every line shows the call, the HTTP status and the time. The script exits 1 if any status is unexpected.
@@ -141,6 +142,30 @@ foreach ($run in 'first run', 'second run for the same date') {
     Write-Host ("[{0}] {1}: exit code {2}  (0 day closed, 3 closed but payments still waiting, 1 failed)" -f $mark,
             $run, $eod.Code)
 }
+
+Write-Host "`n== Observability: Prometheus scrapes both services and evaluates the alert rules; Grafana shows them"
+$prometheus = 'http://localhost:9090'
+$grafana = 'http://localhost:3000'
+Wait-Http "$prometheus/-/ready"
+foreach ($target in (Invoke-RestMethod "$prometheus/api/v1/targets").data.activeTargets) {
+    $mark = if ($target.health -eq 'up') { 'ok ' } else { $Failures++; 'BAD' }
+    Write-Host ("[{0}] Prometheus scrapes {1,-14} {2}" -f $mark, $target.labels.job, $target.health)
+}
+foreach ($rule in (Invoke-RestMethod "$prometheus/api/v1/rules?type=alert").data.groups.rules) {
+    $mark = if ($rule.health -eq 'ok') { 'ok ' } else { $Failures++; 'BAD' }
+    Write-Host ("[{0}] alert rule {1,-25} loaded, now {2}" -f $mark, $rule.name, $rule.state)
+}
+# The two backlogs the database knows (BacklogMetrics), as Prometheus has them now.
+foreach ($q in @(@('payments waiting (due, not booked)', 'max(payments_waiting{job="payments"})'),
+                 @('events not on Kafka yet', 'max(payments_outbox_pending{job="payments"})'))) {
+    $result = (Invoke-RestMethod "$prometheus/api/v1/query?query=$([uri]::EscapeDataString($q[1]))").data.result
+    Write-Host ("      {0}: {1}" -f $q[0], $(if ($result) { $result[0].value[1] } else { 'no data yet' }))
+}
+Wait-Http "$grafana/api/health"
+$board = Invoke-RestMethod "$grafana/api/dashboards/uid/payments"
+$mark = if ($board.dashboard.title -eq 'Payments service') { 'ok ' } else { $Failures++; 'BAD' }
+Write-Host ("[{0}] Grafana dashboard '{1}', {2} panels, no login needed: {3}/d/payments" -f $mark,
+        $board.dashboard.title, @($board.dashboard.panels | Where-Object { $_.type -ne 'row' }).Count, $grafana)
 
 Write-Host ""
 if ($Failures -gt 0) { Write-Host "$Failures unexpected result(s)" -ForegroundColor Red; exit 1 }

@@ -1,0 +1,12 @@
+# Grafana loads every dashboard JSON in /etc/grafana/dashboards (infra/grafana/dashboards in the repo).
+# The files are the source of truth: a change made in the UI is not saved; export it to the file instead.
+apiVersion: 1
+
+providers:
+  - name: payments
+    folder: Payments
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

@@ -1,0 +1,71 @@
+# The alert rules: the two problems worth waking someone up for at 3 a.m.
+#
+# Both describe what customers feel (symptoms), not a cause. A slow core banking, request threads all
+# busy, a dead catch-up job or a database outage each end in one of these two, and the causes are on the
+# Grafana dashboard for the person who gets paged. Paging on causes instead gives many pages for one
+# incident, and silence for the cause nobody thought of.
+#
+# Not paged, watched on the dashboard in office hours: the circuit breaker opening (a cause; if it lasts,
+# PaymentsStuck pages), the outbox lagging (reports are late, no money is affected), booking conflicts.
+#
+# Unit-tested with promtool: alerts.test.yml, run by scripts\test-alerts.ps1.
+
+groups:
+  - name: payments-sli
+    # Recording rules: computed at every evaluation and stored as new series. The alert below then reads
+    # like a sentence, and the dashboard shows exactly the numbers the alert sees.
+    rules:
+      # POST /payments answers per second, averaged over the last 5 minutes.
+      - record: payments:submissions:rate5m
+        expr: sum(rate(http_server_requests_seconds_count{job="payments", method="POST", uri="/payments"}[5m]))
+
+      # The answers that failed the customer: a 5xx, or slower than 1 s. The le="1.0" bucket counts the
+      # answers given within 1 s, so "all, minus the fast non-5xx" is "5xx or slow". A 4xx counts as good:
+      # the service did its job, the request was wrong (bad IBAN, reused idempotency key).
+      # "or vector(0)": just after a restart in which every answer was a 5xx, no fast non-5xx series exists
+      # yet, and "all minus nothing" would give nothing instead of all.
+      - record: payments:submissions_bad:rate5m
+        expr: |
+          payments:submissions:rate5m
+          - (sum(rate(http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status!~"5..", le="1.0"}[5m])) or vector(0))
+
+  - name: payments-page
+    rules:
+      # More than 5 % of payment submissions failed or were slow over the last 5 minutes, and at least 3 of
+      # them (at night, one slow answer out of four is not an incident); or Prometheus cannot reach the
+      # service at all. It must stay true for 5 minutes (for: 5m): a restart or a short blip does not page.
+      - alert: PaymentSubmissionsFailing
+        expr: |
+          (
+              payments:submissions_bad:rate5m / payments:submissions:rate5m > 0.05
+            and
+              payments:submissions_bad:rate5m * 300 >= 3
+          )
+          or
+          up{job="payments"} == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: Customers cannot submit payments
+          description: '{{ if $labels.instance }}Prometheus cannot reach {{ $labels.instance }}: the payments service is down or hung.{{ else }}{{ $value | humanizePercentage }} of payment submissions in the last 5 minutes failed (5xx) or took longer than 1 s.{{ end }}'
+          dashboard: http://localhost:3000/d/payments
+          runbook: p02-payments-api/README.md, section "Runbook"
+
+      # A payment has waited more than 10 minutes for core banking or for booking. Normally a payment is
+      # booked within a second, or by the catch-up job about 30 s after a short core banking outage ends;
+      # money that does not move misses its execution date.
+      # max: every instance reports the same database-wide number (BacklogMetrics); max also skips an
+      # instance that could not read the database (NaN) when another one could.
+      # for: 2m: at midnight the age jumps for a few seconds, when post-dated payments become due (their age
+      # counts from when they were received) until the catch-up job books them. That must not page.
+      - alert: PaymentsStuck
+        expr: max(payments_waiting_oldest_age_seconds{job="payments"}) > 600
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: Payments are not being booked
+          description: 'The oldest payment still waiting for core banking or booking was received {{ $value | humanizeDuration }} ago.'
+          dashboard: http://localhost:3000/d/payments
+          runbook: p02-payments-api/README.md, section "Runbook"

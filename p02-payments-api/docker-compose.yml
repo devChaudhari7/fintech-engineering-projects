@@ -120,6 +120,41 @@ services:
       kafka:
         condition: service_healthy
 
+  # Metrics: scrapes both services every 5 s and evaluates the alert rules (infra/prometheus).
+  # UI at http://localhost:9090: Alerts, Query, Status > Target health.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d   # a laptop stack: a week of history is plenty
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  # Dashboards: http://localhost:3000 opens the "Payments service" dashboard without logging in
+  # (read-only viewer). To edit, log in as "admin" with GRAFANA_ADMIN_PASSWORD from .env. The data source
+  # and the dashboard are loaded from infra/grafana at startup ("provisioning"), so a fresh stack is ready.
+  grafana:
+    image: grafana/grafana:13.3.3
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?copy .env.example to .env first}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/payments.json
+      # A laptop stack: no usage reports, update checks or news feed sent to or fetched from the internet.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/etc/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+
   # The end-of-day job: the same jar, started with the profile "eod". It runs once, then exits with
   # 0 (day closed), 3 (closed, but payments are still waiting: a person must look) or 1 (failed: run it
   # again, it resumes at the step that failed). Not started by "docker compose up". Run with

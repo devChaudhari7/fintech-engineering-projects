@@ -1,0 +1,208 @@
+# Unit tests for alerts.yml, run by promtool (scripts\test-alerts.ps1). Each test feeds made-up series,
+# one sample a minute, evaluates the rules minute by minute and checks which alerts are FIRING at a given
+# minute (an alert that is only pending counts as not firing).
+#
+# Series notation: '0+600x20' is 0, 600, 1200, ... (21 samples): a counter growing by 600 a minute, i.e.
+# 10 requests a second. '1x20' is the value 1, 21 times.
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: healthy traffic, client errors included, does not page
+    interval: 1m
+    input_series:
+      - series: 'up{job="payments", instance="payments:9091"}'
+        values: '1x20'
+      - series: 'http_server_requests_seconds_count{job="payments", method="POST", uri="/payments", status="201"}'
+        values: '0+600x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="201", le="1.0"}'
+        values: '0+600x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="201", le="+Inf"}'
+        values: '0+600x20'
+      # Bad IBANs, reused keys: the service answered, correctly and fast. Not its failure.
+      - series: 'http_server_requests_seconds_count{job="payments", method="POST", uri="/payments", status="400"}'
+        values: '0+300x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="400", le="1.0"}'
+        values: '0+300x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="400", le="+Inf"}'
+        values: '0+300x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PaymentSubmissionsFailing
+        exp_alerts: []
+
+  - name: one submission in ten fails with a 5xx - pages once that has lasted 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="payments", instance="payments:9091"}'
+        values: '1x20'
+      - series: 'http_server_requests_seconds_count{job="payments", method="POST", uri="/payments", status="201"}'
+        values: '0+540x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="201", le="1.0"}'
+        values: '0+540x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="201", le="+Inf"}'
+        values: '0+540x20'
+      - series: 'http_server_requests_seconds_count{job="payments", method="POST", uri="/payments", status="500"}'
+        values: '0+60x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="500", le="1.0"}'
+        values: '0+60x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="500", le="+Inf"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 4m          # true since minute 1 (a rate needs two samples): still pending
+        alertname: PaymentSubmissionsFailing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: PaymentSubmissionsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Customers cannot submit payments
+              description: '10% of payment submissions in the last 5 minutes failed (5xx) or took longer than 1 s.'
+              dashboard: http://localhost:3000/d/payments
+              runbook: p02-payments-api/README.md, section "Runbook"
+
+  - name: one submission in ten answered 201 but after more than 1 s - slow is failing too
+    interval: 1m
+    input_series:
+      - series: 'up{job="payments", instance="payments:9091"}'
+        values: '1x20'
+      - series: 'http_server_requests_seconds_count{job="payments", method="POST", uri="/payments", status="201"}'
+        values: '0+600x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="201", le="1.0"}'
+        values: '0+540x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="201", le="+Inf"}'
+        values: '0+600x20'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: PaymentSubmissionsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Customers cannot submit payments
+              description: '10% of payment submissions in the last 5 minutes failed (5xx) or took longer than 1 s.'
+              dashboard: http://localhost:3000/d/payments
+              runbook: p02-payments-api/README.md, section "Runbook"
+
+  - name: just after a restart every submission fails with a 5xx - pages (there is no good series at all)
+    interval: 1m
+    input_series:
+      - series: 'up{job="payments", instance="payments:9091"}'
+        values: '1x20'
+      - series: 'http_server_requests_seconds_count{job="payments", method="POST", uri="/payments", status="503"}'
+        values: '0+60x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="503", le="1.0"}'
+        values: '0+60x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="503", le="+Inf"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: PaymentSubmissionsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Customers cannot submit payments
+              description: '100% of payment submissions in the last 5 minutes failed (5xx) or took longer than 1 s.'
+              dashboard: http://localhost:3000/d/payments
+              runbook: p02-payments-api/README.md, section "Runbook"
+
+  - name: at night, two slow submissions three minutes apart do not page
+    interval: 1m
+    input_series:
+      - series: 'up{job="payments", instance="payments:9091"}'
+        values: '1x20'
+      # One payment a minute. The ones at minutes 6 and 9 took more than 1 s: the fast count stands still.
+      # From minute 6 to 12 a 5-minute window always holds one of them: 25 to 50 % "bad" for 7 minutes,
+      # longer than "for: 5m". Only "at least 3 bad answers" keeps two slow requests from paging.
+      - series: 'http_server_requests_seconds_count{job="payments", method="POST", uri="/payments", status="201"}'
+        values: '0+1x20'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="201", le="1.0"}'
+        values: '0 1 2 3 4 5 5 6 7 7 8 9 10 11 12 13 14 15 16 17 18'
+      - series: 'http_server_requests_seconds_bucket{job="payments", method="POST", uri="/payments", status="201", le="+Inf"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PaymentSubmissionsFailing
+        exp_alerts: []
+
+  - name: Prometheus cannot reach the service - pages once that has lasted 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="payments", instance="payments:9091"}'
+        values: '1 1 0x10'     # down from minute 2
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PaymentSubmissionsFailing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: PaymentSubmissionsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              job: payments
+              instance: payments:9091
+            exp_annotations:
+              summary: Customers cannot submit payments
+              description: 'Prometheus cannot reach payments:9091: the payments service is down or hung.'
+              dashboard: http://localhost:3000/d/payments
+              runbook: p02-payments-api/README.md, section "Runbook"
+
+  - name: nothing moves for more than 10 minutes - PaymentsStuck pages 2 minutes later
+    interval: 1m
+    input_series:
+      # The oldest waiting payment gets one minute older every minute: nothing is booked.
+      - series: 'payments_waiting_oldest_age_seconds{job="payments", instance="payments:9091"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 12m         # over 600 s since minute 11: pending
+        alertname: PaymentsStuck
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: PaymentsStuck
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Payments are not being booked
+              description: 'The oldest payment still waiting for core banking or booking was received 14m 0s ago.'
+              dashboard: http://localhost:3000/d/payments
+              runbook: p02-payments-api/README.md, section "Runbook"
+
+  - name: the midnight jump of post-dated payments does not page
+    interval: 1m
+    input_series:
+      # 14 hours for one sample: a payment received yesterday became due at midnight, then got booked.
+      - series: 'payments_waiting_oldest_age_seconds{job="payments", instance="payments:9091"}'
+        values: '0 0 0 50400 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 3m          # pending for this one minute only
+        alertname: PaymentsStuck
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PaymentsStuck
+        exp_alerts: []
+
+  - name: an instance that cannot read the database (NaN) does not hide what another one sees
+    interval: 1m
+    input_series:
+      - series: 'payments_waiting_oldest_age_seconds{job="payments", instance="payments-1:9091"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'payments_waiting_oldest_age_seconds{job="payments", instance="payments-2:9091"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: PaymentsStuck
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Payments are not being booked
+              description: 'The oldest payment still waiting for core banking or booking was received 14m 0s ago.'
+              dashboard: http://localhost:3000/d/payments
+              runbook: p02-payments-api/README.md, section "Runbook"

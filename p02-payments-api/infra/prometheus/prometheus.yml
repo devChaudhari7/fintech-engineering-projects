@@ -1,0 +1,24 @@
+# Prometheus for the local stack: scrapes both services every 5 s and evaluates the alert rules in
+# alerts.yml. UI at http://localhost:9090 (Alerts, Query, Status > Target health).
+#
+# There is no Alertmanager here: Prometheus shows the alerts but sends them nowhere. In production an
+# Alertmanager would route "severity: page" to the on-call phone and group repeated alerts.
+global:
+  scrape_interval: 5s          # production: usually 15 to 30 s; 5 s gives quick feedback on a laptop
+  evaluation_interval: 5s      # how often the rules are computed
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  - job_name: payments
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # The management port, not the API port: it has its own threads, so the metrics that show the API's
+      # request threads all busy can still be read while they are (the breaker experiment relies on this).
+      - targets: ["payments:9091"]
+
+  - job_name: core-banking
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["core-banking:8099"]
