@@ -36,6 +36,17 @@ RUN mvn -B -ntp -q -Dmaven.test.skip=true package
 
 # ---------- Stage 2: the runtime base, shared by both services ----------
 FROM eclipse-temurin:21.0.13.1_2-jre-resolute@sha256:894c3a4a5504a844f6b51d2c6c4b15cff27b5a87641cb8d2d89c810a82782be2 AS runtime
+# A security patch the base image does not contain yet. Ubuntu fixed CVE-2026-136270 (glibc, HIGH) in
+# 2.43-2ubuntu2.8 after this base image was built (2026-12-02, still the newest build on 2026-12-09); the
+# CI image scan found it. Exact versions rather than "apt-get upgrade": the image content is explicit, and
+# Docker's layer cache cannot quietly keep an older result. Ubuntu keeps only the newest version in its
+# archive, so this line fails once a newer glibc is published: that is the moment to move the base image
+# digest above to a newer build and delete this RUN.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libc6=2.43-2ubuntu2.8 libc-bin=2.43-2ubuntu2.8 \
+      libc-gconv-modules-extra=2.43-2ubuntu2.8 locales=2.43-2ubuntu2.8 \
+ && rm -rf /var/lib/apt/lists/*
 # Never run as root: if someone breaks into the process, they get an account that owns nothing.
 # A fixed numeric id lets Kubernetes check "runAsNonRoot" without looking inside the image.
 RUN groupadd --system --gid 10001 app \
