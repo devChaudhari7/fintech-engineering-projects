@@ -2,14 +2,15 @@ package com.example.payments.api;
 
 import com.example.ledger.model.Money;
 import com.example.payments.config.DemoData;
+import com.example.payments.corebanking.AccountStatus;
+import com.example.payments.corebanking.CoreBankingClient;
 import com.example.payments.domain.AccountEntity;
 import com.example.payments.domain.AccountKind;
 import com.example.payments.domain.AccountRepository;
-import org.junit.jupiter.api.BeforeEach;
-
 import com.example.payments.support.TestData;
 import com.example.payments.support.TestIssuer;
 import com.nimbusds.jwt.PlainJWT;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -22,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -35,6 +37,8 @@ import static com.example.payments.support.TestIssuer.READER;
 import static com.example.payments.support.TestIssuer.READ_WRITE;
 import static com.example.payments.support.TestIssuer.WRITER;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -69,9 +73,14 @@ class TokenValidationTest {
     @Autowired
     AccountRepository accounts;
 
+    /** Core banking is a separate system; here it says every account is open. */
+    @MockitoBean
+    CoreBankingClient coreBanking;
+
     /** H2 is shared by every test context in the JVM: add what this test needs if it is missing. */
     @BeforeEach
     void accountsExist() {
+        when(coreBanking.accountStatus(any())).thenReturn(AccountStatus.OPEN);
         if (accounts.findByAccountNumber(PAYER).isEmpty()) {
             accounts.save(AccountEntity.open(PAYER, "Token Test", AccountKind.CUSTOMER,
                     Money.of("1000000.00", "EUR"), java.time.Instant.now()));

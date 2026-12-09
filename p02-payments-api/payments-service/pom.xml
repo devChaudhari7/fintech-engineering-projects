@@ -48,6 +48,20 @@
             <artifactId>micrometer-registry-prometheus</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!-- Retry and circuit breaker around the core banking call, used directly (no annotations), with
+             their state and counters published through Micrometer. -->
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-circuitbreaker</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-retry</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-micrometer</artifactId>
+        </dependency>
 
         <!-- Flyway applies the versioned SQL scripts in src/main/resources/db/migration at startup.
              The PostgreSQL module is needed since Flyway 10 split database support into modules. -->

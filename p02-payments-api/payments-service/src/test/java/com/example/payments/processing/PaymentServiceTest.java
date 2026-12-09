@@ -2,7 +2,11 @@ package com.example.payments.processing;
 
 import com.example.ledger.model.Money;
 import com.example.payments.api.ApiProblemException;
+import com.example.payments.api.CorrelationIdFilter;
 import com.example.payments.api.Problem;
+import com.example.payments.corebanking.AccountStatus;
+import com.example.payments.corebanking.CoreBankingClient;
+import com.example.payments.corebanking.CoreBankingUnavailableException;
 import com.example.payments.domain.AccountEntity;
 import com.example.payments.domain.AccountKind;
 import com.example.payments.domain.AccountRepository;
@@ -24,7 +28,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
+import org.slf4j.MDC;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -34,6 +41,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.math.BigDecimal;
@@ -41,12 +49,17 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.when;
 
 /**
  * The payment flow on H2, with a clock the test moves: booking, rejection, cut-off, and every idempotency
@@ -89,13 +102,21 @@ class PaymentServiceTest {
     @Autowired
     ObjectMapper json;
 
+    @Autowired
+    CatchUpJob catchUp;
+
     /** The real Booking, which a test can make fail on purpose. */
     @MockitoSpyBean
     Booking booking;
 
+    /** Core banking is a separate system: here it answers whatever the test says. */
+    @MockitoBean
+    CoreBankingClient coreBanking;
+
     @BeforeEach
     void freshLedger() {
         clock.set(MORNING);
+        when(coreBanking.accountStatus(any())).thenReturn(AccountStatus.OPEN);
         // H2 is shared by every test context in this JVM: start each test from a known state.
         jdbc.update("DELETE FROM ledger_entry");
         jdbc.update("DELETE FROM idempotency_record");
@@ -256,6 +277,96 @@ class PaymentServiceTest {
         assertThat(json.readTree(result.body()).path("status").asText()).isEqualTo("VALIDATED");
         assertThat(meters.counter("payments.booking.gave.up").count() - before).isEqualTo(1.0);
         assertThat(entries.count()).isZero();
+    }
+
+    @ParameterizedTest(name = "core banking says {0}: 422 {1}")
+    @CsvSource({
+            "BLOCKED, AC06: debtor account is blocked",
+            "CLOSED,  AC04: debtor account is closed",
+            "UNKNOWN, AC01: debtor account is not held at this bank"})
+    void anAccountCoreBankingRefusesIsRejected(AccountStatus status, String reason) throws Exception {
+        when(coreBanking.accountStatus(TestData.DEBTOR_IBAN)).thenReturn(status);
+
+        SubmissionResult result = service.submit(CLIENT, "key-core-" + status, instruction("125.50"));
+
+        assertThat(result.status()).isEqualTo(422);
+        assertThat(json.readTree(result.body()).path("statusReason").asText()).isEqualTo(reason);
+        assertThat(entries.count()).isZero();
+    }
+
+    @Test
+    void whenCoreBankingDoesNotAnswerThePaymentWaitsAndTheCatchUpJobFinishesIt() throws Exception {
+        when(coreBanking.accountStatus(any())).thenThrow(new CoreBankingUnavailableException("circuit breaker is open"));
+
+        SubmissionResult result = service.submit(CLIENT, "key-core-down-1", instruction("125.50"));
+
+        assertThat(result.status()).isEqualTo(202);
+        assertThat(json.readTree(result.body()).path("status").asText()).isEqualTo("RECEIVED");
+        assertThat(entries.count()).isZero();
+
+        // Core banking is back. Within the 30 s lease the job leaves the payment alone; after it, it books it.
+        // (doReturn, not when(...): when() would call the stub that still throws.)
+        doReturn(AccountStatus.OPEN).when(coreBanking).accountStatus(any());
+        clock.advance(Duration.ofSeconds(10));
+        assertThat(catchUp.run()).isZero();
+        clock.advance(Duration.ofSeconds(21));
+        assertThat(catchUp.run()).isEqualTo(1);
+
+        assertThat(payments.findById(result.paymentId())).get().returns(PaymentStatus.BOOKED, Payment::getStatus);
+        assertThat(aliceBalance()).isEqualTo(Money.of("874.50", "EUR"));
+        assertThat(catchUp.run()).as("nothing left to do").isZero();
+    }
+
+    @Test
+    void theCatchUpJobWorksUnderThePaymentsOriginalCorrelationId() {
+        when(coreBanking.accountStatus(any())).thenThrow(new CoreBankingUnavailableException("timeout"));
+        MDC.put(CorrelationIdFilter.MDC_KEY, "corr-from-the-request");
+        try {
+            service.submit(CLIENT, "key-corr-1", instruction("10.00"));
+        } finally {
+            MDC.remove(CorrelationIdFilter.MDC_KEY);
+        }
+        List<String> seen = new ArrayList<>();
+        doAnswer(call -> {
+            seen.add(MDC.get(CorrelationIdFilter.MDC_KEY));
+            return AccountStatus.OPEN;
+        }).when(coreBanking).accountStatus(any());
+        clock.advance(Duration.ofSeconds(31));
+
+        assertThat(catchUp.run()).isEqualTo(1);
+        assertThat(seen).as("core banking is asked under the request's id").containsExactly("corr-from-the-request");
+        assertThat(MDC.get(CorrelationIdFilter.MDC_KEY)).as("the job's thread is left clean").isNull();
+    }
+
+    @Test
+    void oneFailingPaymentDoesNotStopTheCatchUpJob() {
+        when(coreBanking.accountStatus(any())).thenThrow(new CoreBankingUnavailableException("timeout"));
+        SubmissionResult older = service.submit(CLIENT, "key-batch-1", instruction("10.00"));
+        clock.advance(Duration.ofSeconds(1));
+        SubmissionResult newer = service.submit(CLIENT, "key-batch-2", instruction("20.00"));
+        doReturn(AccountStatus.OPEN).when(coreBanking).accountStatus(any());
+        // The older payment hits a bug while booking; the job must log it and still book the newer one.
+        doThrow(new IllegalStateException("a bug")).doCallRealMethod().when(booking).book(any(), any());
+        clock.advance(Duration.ofSeconds(31));
+
+        assertThat(catchUp.run()).isEqualTo(2);
+
+        assertThat(payments.findById(older.paymentId())).get().returns(PaymentStatus.RECEIVED, Payment::getStatus);
+        assertThat(payments.findById(newer.paymentId())).get().returns(PaymentStatus.BOOKED, Payment::getStatus);
+    }
+
+    @Test
+    void aPaymentReceivedAfterTheCutOffIsBookedByTheCatchUpJobOnItsExecutionDate() throws Exception {
+        clock.set(Instant.parse("2026-12-09T15:30:00Z")); // 16:30 in Paris
+        SubmissionResult result = service.submit(CLIENT, "key-tomorrow-1", instruction("125.50"));
+        assertThat(result.status()).isEqualTo(202);
+
+        clock.set(Instant.parse("2026-12-09T22:00:00Z")); // 23:00, still the 9th in Paris
+        assertThat(catchUp.run()).isZero();
+        clock.set(Instant.parse("2026-12-10T08:00:00Z")); // 09:00 on the 10th, its execution date
+        assertThat(catchUp.run()).isEqualTo(1);
+
+        assertThat(payments.findById(result.paymentId())).get().returns(PaymentStatus.BOOKED, Payment::getStatus);
     }
 
     private Money aliceBalance() {

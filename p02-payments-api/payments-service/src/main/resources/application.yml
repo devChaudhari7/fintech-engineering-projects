@@ -40,6 +40,11 @@ spring:
 server:
   port: 8080
   shutdown: graceful               # on SIGTERM, finish in-flight requests before stopping
+  tomcat:
+    threads:
+      max: 40                      # request threads (default 200); small, so the breaker experiment saturates them on a laptop
+    mbeanregistry:
+      enabled: true                # publishes Tomcat thread metrics (tomcat_threads_busy_threads) to Prometheus
 
 management:
   server:
@@ -73,3 +78,14 @@ payments:
   processing:
     booking-attempts: 8            # tries when another payment changed the same account first (optimistic locking)
     idempotency-lease: 30s         # an unfinished request older than this may be taken over by a retry
+  core-banking:
+    base-url: ${PAYMENTS_CORE_BANKING_URL:http://localhost:8099}
+    connect-timeout: 1s
+    read-timeout: 2s               # no answer within 2 s counts as no answer
+    max-attempts: 2                # one retry, about 200 ms later
+    retry-backoff: 200ms
+    circuit-breaker-enabled: ${PAYMENTS_CIRCUIT_BREAKER_ENABLED:true}   # false only for the experiment
+    breaker-open-for: 10s
+  scheduling:
+    enabled: ${PAYMENTS_SCHEDULING_ENABLED:true}
+    catch-up-every: 2s             # pause between two runs of the catch-up job

@@ -37,5 +37,9 @@ public abstract class AbstractPostgresIT {
         registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> TestIssuer.ISSUER);
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", TestIssuer.shared()::jwkSetUri);
         registry.add("payments.execution.business-clock-start", () -> BUSINESS_MORNING);
+        // The real client, over HTTP, against a stub core banking that says every account is OPEN.
+        registry.add("payments.core-banking.base-url", StubCoreBanking.shared()::baseUrl);
+        // No background job may change balances while a test counts them.
+        registry.add("payments.scheduling.enabled", () -> "false");
     }
 }

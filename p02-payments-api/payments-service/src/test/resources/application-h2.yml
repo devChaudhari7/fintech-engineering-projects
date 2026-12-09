@@ -5,3 +5,7 @@ spring:
     url: jdbc:h2:mem:payments;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
     username: sa
     password: ""
+
+payments:
+  scheduling:
+    enabled: false   # no background job may change balances while a test counts them; tests run jobs by hand

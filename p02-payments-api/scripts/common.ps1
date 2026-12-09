@@ -79,6 +79,20 @@ function Wait-Http([string]$Url, [int]$Seconds = 120) {
     throw "$Url did not answer 200 within $Seconds s (is the stack up? docker compose ps)"
 }
 
+# Runs docker with the given arguments and throws if it fails. Docker writes its progress lines to stderr;
+# Windows PowerShell 5.1 turns redirected stderr lines into errors (which stop a script running with
+# ErrorActionPreference Stop), so here they are passed on as plain text instead.
+function Invoke-Docker {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & docker @args 2>&1 | ForEach-Object { "$_" }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($LASTEXITCODE -ne 0) { throw "docker $($args -join ' ') failed with exit code $LASTEXITCODE" }
+}
+
 # Prints one line per call: what was sent and what came back. $Expected may list choices: '201|202'.
 function Write-Call([string]$Label, $Result, [string]$Expected) {
     $mark = if ([string]$Result.Status -match "^($Expected)$") { 'ok ' } else { 'BAD' }

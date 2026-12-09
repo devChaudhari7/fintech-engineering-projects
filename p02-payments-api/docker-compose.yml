@@ -73,6 +73,9 @@ services:
       PAYMENTS_DB_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
       PAYMENTS_JWT_ISSUER_URI: http://localhost:8180/realms/payments
       PAYMENTS_JWT_JWK_SET_URI: http://keycloak:8080/realms/payments/protocol/openid-connect/certs
+      PAYMENTS_CORE_BANKING_URL: http://core-banking:8099
+      # The breaker experiment restarts the service with this set to false (scripts/breaker-experiment.ps1).
+      PAYMENTS_CIRCUIT_BREAKER_ENABLED: ${PAYMENTS_CIRCUIT_BREAKER_ENABLED:-true}
     ports:
       - "127.0.0.1:8080:8080"   # the API
       - "127.0.0.1:9091:9091"   # actuator: health and metrics
@@ -81,6 +84,20 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+      core-banking:
+        condition: service_started
+
+  # Load tests only: not started by "docker compose up". Run with
+  #   docker compose --profile tools run --rm k6 run /load/<script>.js
+  # It runs inside the Compose network, so it calls payments:8080 directly, like a neighbouring service.
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: ["tools"]
+    volumes:
+      - ./load:/load:ro
+      - ./results:/results
+    depends_on:
+      - payments
 
 volumes:
   pgdata:

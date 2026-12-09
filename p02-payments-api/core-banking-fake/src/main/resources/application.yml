@@ -16,7 +16,7 @@ fake:
     delay-ms: 20          # a healthy core banking answers in about 20-30 ms
     jitter-ms: 10
     failure-rate: 0.0
-  # Synthetic accounts from the payments service's demo data (db/demo/R__demo_accounts.sql).
+  # Synthetic demo accounts 38 and 39 of the payments service (its DemoData class creates them).
   blocked-accounts:
     - FR7699999000010000000003801
   closed-accounts:

@@ -20,6 +20,7 @@ foreach ($t in @($writer, $reader)) {
 
 # Synthetic demo accounts (see DemoData): a made-up bank, valid check digits.
 #   FR..0115 = demo account 1 (EUR 1,000,000)   FR..3704 = account 37 (EUR 50.00)   FR..4092 = not held here
+#   FR..3801 = account 38, blocked in core banking   FR..3995 = account 39, closed in core banking
 function New-Payment([string]$DebtorIban, [string]$Amount) {
     return @{
         debtor                = @{ name = 'Alice Martin'; iban = $DebtorIban; bic = 'LEDGFRPPXXX' }
@@ -53,17 +54,47 @@ Write-Call 'POST again with the same key and another amount' $other '409'
 Write-Host "      code=$($other.Json.code)"
 
 Write-Host "`n== Rejections carry ISO 20022 reason codes"
-# Before the cut-off a payment is booked at once, so a rejection is immediate (422). After it, nothing is
-# booked until the next business day, so the same payments are accepted (202) and rejected then.
+# Core banking is asked on arrival, so a blocked or closed account is refused at once (422), at any hour.
+$r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json (New-Payment 'FR7699999000010000000003801' '10.00') -Headers @{ 'Idempotency-Key' = (New-Key) }
+Write-Call 'POST from an account core banking has blocked' $r '422'
+Write-Host "      statusReason=$($r.Json.statusReason)"
+$r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json (New-Payment 'FR7699999000010000000003995' '10.00') -Headers @{ 'Idempotency-Key' = (New-Key) }
+Write-Call 'POST from an account core banking has closed' $r '422'
+Write-Host "      statusReason=$($r.Json.statusReason)"
+# Funds and the account's existence here are checked when booking. Before the cut-off that is at once
+# (422); after it, nothing is booked until the next business day, so these are accepted (202) and fail then.
 $booksNow = $created.Status -eq 201
 $rejected = if ($booksNow) { '422' } else { '202' }
-if (-not $booksNow) { Write-Host "      (after the cut-off: these wait for the next business day instead of failing now)" }
+if (-not $booksNow) { Write-Host "      (after the cut-off: the next two wait for the next business day instead of failing now)" }
 $r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json (New-Payment 'FR7699999000010000000003704' '50.01') -Headers @{ 'Idempotency-Key' = (New-Key) }
 Write-Call 'POST EUR 50.01 from an account holding EUR 50.00' $r $rejected
 if ($r.Json.statusReason) { Write-Host "      statusReason=$($r.Json.statusReason)  Location=$($r.Headers['Location'])" }
 $r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json (New-Payment 'FR7699999000010000000004092' '10.00') -Headers @{ 'Idempotency-Key' = (New-Key) }
 Write-Call 'POST from a valid IBAN that this bank does not hold' $r $rejected
 if ($r.Json.statusReason) { Write-Host "      statusReason=$($r.Json.statusReason)" }
+
+Write-Host "`n== Core banking outage: the payment waits, then the catch-up job finishes it"
+$chaos = Invoke-Api PUT "$CoreBankingUrl/admin/chaos" -Json '{"delayMs":20,"jitterMs":10,"failureRate":1.0}'
+Write-Call 'PUT core banking chaos: every call fails (503)' $chaos '200'
+try {
+    $r = Invoke-Api POST "$ApiUrl/payments" -Token $writer -Json (New-Payment 'FR7699999000010000000000212' '15.00') -Headers @{ 'Idempotency-Key' = (New-Key) }
+    Write-Call 'POST while core banking is down: accepted, not checked yet' $r '202'
+    Write-Host "      status=$($r.Json.status)"
+} finally {
+    $chaos = Invoke-Api PUT "$CoreBankingUrl/admin/chaos" -Json '{"delayMs":20,"jitterMs":10,"failureRate":0.0}'
+    Write-Call 'PUT core banking chaos: healthy again' $chaos '200'
+}
+# The job leaves a payment alone for the 30 s idempotency lease (its request might still be running), then
+# runs every 5 s.
+$waited = [Diagnostics.Stopwatch]::StartNew()
+$finalState = if ($booksNow) { 'BOOKED' } else { 'VALIDATED' }
+do {
+    Start-Sleep -Seconds 2
+    $later = Invoke-Api GET "$ApiUrl$($r.Headers['Location'])" -Token $writer
+} while ($later.Json.status -eq 'RECEIVED' -and $waited.Elapsed.TotalSeconds -lt 60)
+Write-Call "GET it again until the catch-up job has moved it on" $later '200'
+$mark = if ($later.Json.status -eq $finalState) { 'ok ' } else { $Failures++; 'BAD' }
+Write-Host ("[{0}] status={1} after {2:N0} s (expected {3})" -f $mark, $later.Json.status, $waited.Elapsed.TotalSeconds, $finalState)
 
 Write-Host "`n== Errors are RFC 9457 problem details"
 $bad = $payment.Replace('DE59999999990000001001', 'DE59999999990000001002').Replace('"125.50"', '"12.345"')
