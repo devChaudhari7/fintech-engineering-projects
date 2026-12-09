@@ -133,7 +133,7 @@ try {
         Where-Object { $_ -match 'PaymentCreated' } | ForEach-Object { Write-Host "      $_" }
 } finally { Pop-Location }
 
-Write-Host "`n== End of day: the same jar as a one-shot batch job (scheduled after the 16:00 cut-off; run now as a demo)"
+Write-Host "`n== End of day: the same image as a one-shot batch job (scheduled after the 16:00 cut-off; run now as a demo)"
 foreach ($run in 'first run', 'second run for the same date') {
     $eod = Invoke-EndOfDay
     $eod.Lines | Where-Object { $_.StartsWith('{') } | ForEach-Object { ($_ | ConvertFrom-Json).message } |

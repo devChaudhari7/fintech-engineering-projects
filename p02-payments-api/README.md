@@ -144,11 +144,12 @@ cd p02-payments-api
 if (!(Test-Path .env)) { Copy-Item .env.example .env }; mvn -B clean verify
 ```
 
-**2. Run.** Starts PostgreSQL, Keycloak, Kafka, the core banking fake, the payments service, Prometheus and
-Grafana. The services run the jars that step 1 built:
+**2. Run.** Builds the images of the two services with the multi-stage `Dockerfile` (Maven runs inside
+Docker; added in Project 3), then starts PostgreSQL, Keycloak, Kafka, the core banking fake, the payments
+service, Prometheus and Grafana:
 
 ```powershell
-docker compose up -d
+docker compose up -d --build
 ```
 
 Then take the guided tour. It asks Keycloak for tokens and walks through the success and error cases, an
@@ -595,6 +596,7 @@ The study guide explains each one; the short version:
 ```text
 p02-payments-api/
 ├── pom.xml                          Maven reactor: ../p01-ledger-core, core-banking-fake, payments-service
+├── Dockerfile                       multi-stage image for both services (Project 3), plus its .dockerignore
 ├── docker-compose.yml               the stack, plus the eod and k6 tools (profile "tools")
 ├── .env.example                     local-only passwords; copy to .env
 ├── core-banking-fake/               the fake core banking (Spring Boot, virtual threads)

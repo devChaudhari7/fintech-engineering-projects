@@ -1,7 +1,7 @@
-# The local stack. First `mvn clean verify` (builds the jars), then:
-#   docker compose up -d        start everything
-#   docker compose ps           see what runs
-#   docker compose down         stop (add -v to also delete the database volume)
+# The local stack. `mvn clean verify` runs the tests; then:
+#   docker compose up -d --build   build our two images (Dockerfile next to this file), start everything
+#   docker compose ps              see what runs; our services show "(healthy)" once they are ready
+#   docker compose down            stop (add -v to also delete the database volume)
 #
 # Every published port is bound to 127.0.0.1, so nothing here is reachable from other machines.
 name: p02-payments
@@ -81,21 +81,27 @@ services:
       timeout: 15s
       retries: 30
 
-  # Our own services run straight from the jars `mvn verify` built, on a stock Java runtime image.
-  # (Project 3 replaces this with a proper image built by a Dockerfile.)
+  # Our own services run from the images the multi-stage Dockerfile builds (Project 3). "image" names
+  # the result, "build" says how to make it. To run an image the pipeline pushed to GHCR instead of a
+  # local build, set PAYMENTS_IMAGE (see p03-payments-delivery/OPERATE.md, "Roll back").
   core-banking:
-    image: eclipse-temurin:21-jre
-    command: ["java", "-jar", "/app/core-banking-fake.jar"]
-    volumes:
-      - ./core-banking-fake/target:/app:ro
+    image: ${CORE_BANKING_IMAGE:-core-banking-fake:local}
+    build:
+      context: ..                    # the repository root: the build needs p01-ledger-core as well
+      dockerfile: p02-payments-api/Dockerfile
+      target: core-banking-fake
+    mem_limit: 384m                  # the same limits as in Kubernetes (p03-payments-delivery/k8s), so the
+                                     # JVM sizes its heap the same way everywhere (60 % of the limit)
     ports:
       - "127.0.0.1:8099:8099"
 
   payments:
-    image: eclipse-temurin:21-jre
-    command: ["java", "-jar", "/app/payments-service.jar"]
-    volumes:
-      - ./payments-service/target:/app:ro
+    image: ${PAYMENTS_IMAGE:-payments-service:local}
+    build:
+      context: ..
+      dockerfile: p02-payments-api/Dockerfile
+      target: payments-service
+    mem_limit: 1g
     environment:
       SPRING_PROFILES_ACTIVE: demo   # synthetic demo accounts (see DemoData)
       PAYMENTS_DB_URL: jdbc:postgresql://postgres:5432/payments
@@ -116,7 +122,7 @@ services:
       keycloak:
         condition: service_healthy
       core-banking:
-        condition: service_started
+        condition: service_healthy   # the image's HEALTHCHECK: up and answering, not just started
       kafka:
         condition: service_healthy
 
@@ -155,17 +161,14 @@ services:
     depends_on:
       - prometheus
 
-  # The end-of-day job: the same jar, started with the profile "eod". It runs once, then exits with
+  # The end-of-day job: the same image, started with the profile "eod". It runs once, then exits with
   # 0 (day closed), 3 (closed, but payments are still waiting: a person must look) or 1 (failed: run it
   # again, it resumes at the step that failed). Not started by "docker compose up". Run with
   #   docker compose --profile tools run --rm eod                                          today, Paris time
   #   docker compose --profile tools run --rm -e PAYMENTS_EOD_BUSINESS_DATE=2026-12-09 eod   another day
   eod:
-    image: eclipse-temurin:21-jre
+    image: ${PAYMENTS_IMAGE:-payments-service:local}
     profiles: ["tools"]
-    command: ["java", "-jar", "/app/payments-service.jar"]
-    volumes:
-      - ./payments-service/target:/app:ro
     environment:
       SPRING_PROFILES_ACTIVE: eod
       PAYMENTS_DB_URL: jdbc:postgresql://postgres:5432/payments

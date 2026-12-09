@@ -38,7 +38,7 @@
     </dependencies>
 
     <build>
-        <!-- A fixed jar name, so docker-compose.yml can start target/core-banking-fake.jar directly. -->
+        <!-- A fixed jar name, so the Dockerfile can copy target/core-banking-fake.jar without knowing the version. -->
         <finalName>core-banking-fake</finalName>
         <plugins>
             <plugin>

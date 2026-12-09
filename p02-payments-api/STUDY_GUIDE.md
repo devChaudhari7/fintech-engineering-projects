@@ -233,7 +233,7 @@ The Kafka key is the payment id, so all events of one payment land on one partit
 
 ### 1.11 End of day with Spring Batch
 
-`docker compose --profile tools run --rm eod` runs the same jar with the profile `eod`. The job has one
+`docker compose --profile tools run --rm eod` runs the same image with the profile `eod`. The job has one
 identifying parameter, the business date, and two steps:
 
 1. **markUnprocessed**: reads, 100 at a time, the payments still RECEIVED or VALIDATED with an execution
@@ -436,7 +436,8 @@ alerts fire on the real stack. In the drill, PaymentsStuck fired 12 min 17 s aft
 
 - Ports moved off busy defaults: PostgreSQL 15432, core banking 8099, management 9091; all bound to
   127.0.0.1.
-- The services run in Compose from the jars Maven built (no Dockerfile yet: packaging is Project 3's topic).
+- The services first ran in Compose from the jars Maven built; Project 3 added the multi-stage `Dockerfile`
+  and Compose now runs its images (`docker compose up -d --build`).
 - Integration tests run on a fixed business morning (`business-clock-start`), so results do not depend on
   the hour of the build.
 - Background jobs are off in tests (`payments.scheduling.enabled=false`); tests call the job directly, so

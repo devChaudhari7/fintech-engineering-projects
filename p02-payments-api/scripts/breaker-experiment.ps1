@@ -1,5 +1,5 @@
 # The circuit-breaker experiment: reproduce a cascading failure, then show the breaker preventing it.
-#   docker compose up -d                    (the stack running, jars built)
+#   docker compose up -d --build            (the stack running)
 #   .\scripts\breaker-experiment.ps1        (about 6 minutes)
 #
 # The same test runs twice, first with the breaker off, then on. For $Seconds seconds core banking answers

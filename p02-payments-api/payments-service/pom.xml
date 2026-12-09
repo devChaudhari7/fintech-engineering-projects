@@ -141,7 +141,7 @@
     </dependencies>
 
     <build>
-        <!-- A fixed jar name, so docker-compose.yml can start target/payments-service.jar directly. -->
+        <!-- A fixed jar name, so the Dockerfile can copy target/payments-service.jar without knowing the version. -->
         <finalName>payments-service</finalName>
         <plugins>
             <plugin>
