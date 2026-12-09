@@ -31,6 +31,8 @@ class SimulationAppTest {
                 "on 4 threads, fees PERCENTAGE",
                 "opening total    : EUR 100000.00",
                 "closing total    : EUR 100000.00",
+                "deadlock         : none found in",
+                "all 4 worker threads finished",
                 "INVARIANT HELD   : YES");
     }
 

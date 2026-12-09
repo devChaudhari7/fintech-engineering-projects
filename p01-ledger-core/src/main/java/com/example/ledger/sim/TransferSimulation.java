@@ -34,6 +34,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.LockSupport;
@@ -49,8 +50,14 @@ import java.util.stream.IntStream;
  */
 public final class TransferSimulation {
 
-    /** Every thread this class starts is named with this prefix, so the deadlock check can pick them out. */
+    /**
+     * Every thread a simulation starts is named {@code sim-<run number>-...}, for example sim-1-worker-3 and
+     * sim-1-auditor. The shared "sim-" start lets a test check all simulations at once; the run number keeps
+     * one simulation from blaming another for a deadlock (a deadlocked thread never ends, so it would still be
+     * reported long after its own simulation was over).
+     */
     public static final String THREAD_PREFIX = "sim-";
+    private static final AtomicInteger RUN_NUMBERS = new AtomicInteger();
 
     private static final Currency EUR = Money.currency("EUR");
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
@@ -86,10 +93,14 @@ public final class TransferSimulation {
         }
     }
 
-    /** What happened. Only built for a run that finished: a deadlock or a timeout throws instead. */
+    /**
+     * What happened. Only built for a run that finished: a deadlock or a timeout throws instead.
+     *
+     * @param deadlockChecks how many times the JVM was asked about deadlocked threads while the workers ran
+     */
     public record Report(Config config, int posted, int rejectedForFunds, int rejectedOther, Duration elapsed,
                          Money openingTotal, Money closingTotal, Money feesCollected,
-                         int auditSnapshots, int auditMismatches) {
+                         int auditSnapshots, int auditMismatches, int deadlockChecks) {
 
         /** The total never changed: equal at the end, and in every snapshot taken while transfers ran. */
         public boolean invariantHeld() {
@@ -110,9 +121,11 @@ public final class TransferSimulation {
     private final List<AccountId> customerIds;
     private final TransferService service;
     private final LedgerAuditor auditor;
+    private final String threadPrefix;
 
     public TransferSimulation(Config config) {
         this.config = Objects.requireNonNull(config, "config must not be null");
+        this.threadPrefix = THREAD_PREFIX + RUN_NUMBERS.incrementAndGet() + "-";
         // Synthetic 12-digit account numbers 100000000001, 100000000002, ... Fixed width, so the String order
         // used for locking matches the numeric order (not needed for correctness, just easier to read).
         this.customerIds = IntStream.rangeClosed(1, config.accounts())
@@ -127,7 +140,10 @@ public final class TransferSimulation {
         this.auditor = new LedgerAuditor(accounts, locks);
     }
 
-    /** Runs every transfer and returns the report; throws if the workers deadlock or time out. */
+    /**
+     * Runs every transfer and returns the report; throws if the workers deadlock or time out. Call it once per
+     * instance: a second run would replay the first run's idempotency keys instead of moving money.
+     */
     public Report run() throws InterruptedException {
         List<TransferRequest> requests = randomRequests();
         Money openingTotal = auditor.totalBalance(EUR);
@@ -136,7 +152,7 @@ public final class TransferSimulation {
         LongAdder rejectedForFunds = new LongAdder();
         LongAdder rejectedOther = new LongAdder();
         CountDownLatch startGun = new CountDownLatch(1);
-        ExecutorService workers = Executors.newFixedThreadPool(config.threads(), daemonThreads(THREAD_PREFIX + "worker-"));
+        ExecutorService workers = Executors.newFixedThreadPool(config.threads(), daemonThreads(threadPrefix + "worker-"));
         List<Future<Void>> results = new ArrayList<>();
         for (int w = 0; w < config.threads(); w++) {
             int firstRequest = w;
@@ -165,7 +181,7 @@ public final class TransferSimulation {
         LongAdder snapshots = new LongAdder();
         LongAdder mismatches = new LongAdder();
         AtomicReference<Throwable> auditorFailure = new AtomicReference<>();
-        Thread auditorThread = Thread.ofPlatform().name(THREAD_PREFIX + "auditor").daemon().start(() -> {
+        Thread auditorThread = Thread.ofPlatform().name(threadPrefix + "auditor").daemon().start(() -> {
             try {
                 while (auditing.get()) {
                     if (!auditor.totalBalance(EUR).equals(openingTotal)) {
@@ -181,14 +197,17 @@ public final class TransferSimulation {
 
         long started = System.nanoTime();
         startGun.countDown();
-        // Wait for the workers, asking the JVM every 100 ms whether any of our threads are deadlocked.
+        // Ask the JVM whether any thread of THIS run is deadlocked: straight away, then every 100 ms until the
+        // workers finish. A deadlock never resolves itself, so waiting longer would only hide it.
         long deadline = started + TIMEOUT.toNanos();
         boolean finished = false;
         List<String> deadlocked = List.of();
+        int deadlockChecks = 0;
         while (!finished && deadlocked.isEmpty() && System.nanoTime() < deadline) {
-            finished = workers.awaitTermination(100, TimeUnit.MILLISECONDS);
-            if (!finished) {
-                deadlocked = DeadlockWatchdog.deadlockedThreads(THREAD_PREFIX);
+            deadlocked = DeadlockWatchdog.deadlockedThreads(threadPrefix);
+            deadlockChecks++;
+            if (deadlocked.isEmpty()) {
+                finished = workers.awaitTermination(100, TimeUnit.MILLISECONDS);
             }
         }
         Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
@@ -205,7 +224,7 @@ public final class TransferSimulation {
         Money closingTotal = auditor.totalBalance(EUR);
         Money feesCollected = accounts.findById(feeAccountId).orElseThrow().balance();
         return new Report(config, posted.intValue(), rejectedForFunds.intValue(), rejectedOther.intValue(), elapsed,
-                openingTotal, closingTotal, feesCollected, snapshots.intValue(), mismatches.intValue());
+                openingTotal, closingTotal, feesCollected, snapshots.intValue(), mismatches.intValue(), deadlockChecks);
     }
 
     public Config config() {

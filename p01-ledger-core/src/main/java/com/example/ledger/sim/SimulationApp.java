@@ -95,7 +95,8 @@ public final class SimulationApp {
         out.printf(Locale.ROOT, "  fees collected   : %s%n", report.feesCollected());
         out.printf(Locale.ROOT, "  mid-run audits   : %,d consistent snapshots, %,d differed from the opening total%n",
                 report.auditSnapshots(), report.auditMismatches());
-        out.printf(Locale.ROOT, "  deadlock         : none, all %d worker threads finished%n", config.threads());
+        out.printf(Locale.ROOT, "  deadlock         : none found in %,d checks of the JVM; all %d worker threads finished%n",
+                report.deadlockChecks(), config.threads());
         out.printf(Locale.ROOT, "  INVARIANT HELD   : %s%n", report.invariantHeld() ? "YES" : "NO");
         out.printf(Locale.ROOT, "  transfer log     : logs/transfers.log (one line per transfer, accounts masked)%n");
     }
