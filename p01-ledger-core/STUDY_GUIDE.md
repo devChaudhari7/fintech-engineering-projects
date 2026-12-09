@@ -324,6 +324,9 @@ stale deadlocked threads to prove a new run ignores them.
   - Maven with `maven.compiler.release=21` and `-Xlint:all,-serial` (every warning except serialization,
     which we never use).
   - The JUnit BOM pins module versions. JaCoCo fails the build below 90 % line coverage.
+  - Exit codes 0 (held), 1 (broken or failed) and 2 (bad arguments) let a script or CI job react. Found
+    in the final check: on Windows, `mvn.cmd` reports every non-zero code as 1, so the 2 only shows when
+    the class is started with `java` directly.
 - **Repository:**
   - One repository at the `BeforeJoin` root, one folder per project; package `com.example.ledger` (no real
     company name).

@@ -150,8 +150,15 @@ mvn -q compile exec:java "-Dexec.args=--transfers 20000 --threads 16 --fees none
 
 In bash: `mvn -q compile exec:java -Dexec.args="--transfers 20000 --threads 16 --fees none"`.
 
-Exit codes: `0` the invariant held; `1` it did not, or the run failed (deadlock, timeout, unexpected
-error, with the exception printed); `2` bad arguments (an error and the usage are printed).
+The program's exit codes:
+
+- `0`: the invariant held.
+- `1`: it did not, or the run failed (deadlock, timeout or unexpected error; the exception is printed).
+- `2`: bad arguments (an error and the usage are printed).
+
+On Windows, `mvn.cmd` turns every non-zero code into `1`: its script sets `ERROR_CODE=1` on any error.
+Measured with `--threads 0`, the program exits with 2 when started with `java` directly, and with 1
+through `mvn`. A Windows script that needs the exact code should start the class with `java`.
 
 ### As a library
 
@@ -219,7 +226,7 @@ JDK 21.0.12.1 (Eclipse Adoptium), Maven 3.10.0. Every number below was produced 
 | `LedgerAuditorTest` | 1 | totals per currency |
 | `ConcurrencyTest` | 4 | the spec's experiment for each fee mode (below) |
 | `DeadlockWatchdogTest` | 3 | negative control: a real deadlock is detected; a stale deadlock from another run is not blamed on a new one |
-| `SimulationAppTest` | 11 | the command line: report, `--help`, bad arguments give exit code 2 |
+| `SimulationAppTest` | 11 | the command line: report, `--help`, bad arguments return exit code 2 |
 
 The five test classes that start threads (`IdempotencyStoreTest`, `IdempotencyTest`, `ConcurrencyTest`,
 `DeadlockWatchdogTest`, `AccountLocksTest`, 17 tests together) were run 5 more times in a row to look for
