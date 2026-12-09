@@ -15,5 +15,5 @@ public interface FeeCalculator {
     Money feeFor(Money amount);
 
     /** Free transfers. A lambda can implement the interface because it has exactly one abstract method. */
-    FeeCalculator NONE = amount -> Money.zero(amount.currency());
+    FeeCalculator NONE = amount -> amount; // DEMO REGRESSION: the "no fee" rule now charges the whole amount
 }
