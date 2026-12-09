@@ -48,12 +48,22 @@ jobs:
         with:
           persist-credentials: false   # do not leave the token in .git/config for later steps
 
-      - name: Set up JDK 21 (with the Maven repository cached between runs)
+      - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
+
+      # Maven's downloads, kept between runs. The fallback key (restore-keys) is the point: when a pom.xml
+      # changes, the exact key misses; without a fallback the job downloads every library from Maven
+      # Central again, and Central rate-limits GitHub's shared runners (HTTP 429, seen on 2026-12-09).
+      # With it, the job starts from the newest older cache and downloads only what changed.
+      - name: Maven repository cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-
 
       - name: mvn verify (Project 1 + both services; Testcontainers uses the runner's Docker)
         working-directory: p02-payments-api
