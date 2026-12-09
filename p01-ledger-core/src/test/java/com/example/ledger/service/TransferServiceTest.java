@@ -299,6 +299,19 @@ class TransferServiceTest {
             assertThat(broken.balance(ALICE)).isEqualTo(eur("100.00"));
             assertThat(broken.ledger.findAll()).isEmpty();
         }
+
+        @Test
+        void aNegativeFeeIsTreatedAsABugNotAsAPaymentToTheCustomer() {
+            TestLedger broken = new TestLedger(amount -> Money.of("-1.00", "EUR"))
+                    .with(ALICE, eur("100.00"))
+                    .with(BOB, eur("0.00"));
+
+            assertThatIllegalStateException()
+                    .isThrownBy(() -> broken.service.transfer(ALICE, BOB, eur("10.00"), "k-1"))
+                    .withMessageContaining("fee calculator returned EUR -1.00");
+            assertThat(broken.balance(ALICE)).isEqualTo(eur("100.00"));
+            assertThat(broken.ledger.findAll()).isEmpty();
+        }
     }
 
     @Test

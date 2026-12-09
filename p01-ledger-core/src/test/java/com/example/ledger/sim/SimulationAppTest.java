@@ -45,7 +45,8 @@ class SimulationAppTest {
     }
 
     @ParameterizedTest(name = "\"{0}\"")
-    @ValueSource(strings = {"--transfers abc", "--fees cheap", "--colour blue", "--threads", "--threads 0", "--accounts 1"})
+    @ValueSource(strings = {"--transfers abc", "--seed x", "--fees cheap", "--colour blue", "--threads", "--threads 0",
+            "--accounts 1"})
     void badArgumentsPrintAnErrorAndTheUsageAndExitWithTwo(String arguments) throws Exception {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
 

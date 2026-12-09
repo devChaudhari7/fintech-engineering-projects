@@ -20,8 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The spec's concurrency proof: 10,000 random transfers on 8 threads across 50 accounts must keep the total
- * money in the system unchanged and must never deadlock. Run once without fees (exactly two locks per
- * transfer) and once with tiered fees (a third lock, on the fee account).
+ * money in the system unchanged and must never deadlock. Run for every fee mode: NONE takes two locks per
+ * transfer; FLAT and TIERED always take a third one, on the fee account; PERCENTAGE mixes both, because
+ * 0.2% of a tiny amount rounds to a zero fee, which needs no fee-account lock.
  */
 class ConcurrencyTest {
 
@@ -29,7 +30,7 @@ class ConcurrencyTest {
     private static final Money EXPECTED_TOTAL = Money.of("500000.00", "EUR"); // 50 x 10,000.00
 
     @ParameterizedTest(name = "fees {0}")
-    @EnumSource(value = FeeMode.class, names = {"NONE", "TIERED"})
+    @EnumSource(FeeMode.class)
     @Timeout(120) // backstop; the simulation itself gives up after 30 s and names any deadlocked threads
     void tenThousandRandomTransfersOnEightThreadsKeepTheTotalAndNeverDeadlock(FeeMode fees) throws Exception {
         Config config = Config.defaults().withFees(fees);
@@ -75,7 +76,11 @@ class ConcurrencyTest {
                 .collect(Collectors.toMap(LedgerEntry::reference, LedgerEntry::amount, Money::plus));
         assertThat(netByReference.values()).allSatisfy(net -> assertThat(net.isZero()).isTrue());
         int feePostings = (int) netByReference.keySet().stream().filter(reference -> reference.endsWith("/FEE")).count();
-        assertThat(feePostings).isEqualTo(fees == FeeMode.NONE ? 0 : report.posted()); // every tiered fee is > 0
+        switch (fees) {
+            case NONE -> assertThat(feePostings).isZero();
+            case FLAT, TIERED -> assertThat(feePostings).isEqualTo(report.posted()); // these fees are never zero
+            case PERCENTAGE -> assertThat(feePostings).isBetween(1, report.posted()); // EUR 2.50 or less: zero fee
+        }
         assertThat(entries).hasSize(2 * report.posted() + 2 * feePostings);
         assertThat(report.feesCollected())
                 .isEqualTo(simulation.accounts().findById(simulation.feeAccountId()).orElseThrow().balance());
