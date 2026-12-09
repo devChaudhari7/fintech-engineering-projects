@@ -1,0 +1,23 @@
+# Build output (Maven)
+target/
+
+# Logs written when the projects run
+logs/
+*.log
+
+# Secrets live in .env and are never committed; each project commits a .env.example instead
+.env
+
+# Datasets that need a login are downloaded by hand into data/raw/ and never committed
+data/raw/
+
+# IDE and OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Python (later projects use one venv per project)
+.venv/
+__pycache__/

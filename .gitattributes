@@ -1,0 +1,8 @@
+# Store and check out text files with LF line endings on every OS, so diffs never show
+# whole files changed just because they were edited on Windows.
+* text=auto eol=lf
+
+# Windows scripts need CRLF to run correctly.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
