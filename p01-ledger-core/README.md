@@ -303,6 +303,7 @@ p01-ledger-core/
 ├── pom.xml                         build, dependencies, JaCoCo gate (90 % lines), run command
 ├── README.md
 ├── STUDY_GUIDE.md                  walkthrough, decisions, glossary, interview questions
+├── config/logback.xml              transfer log → logs/transfers.log (kept out of the jar on purpose)
 ├── scripts/
 │   ├── measure.ps1                 reproduces the concurrency-run table
 │   └── mutation-check.ps1          reproduces the "do the tests catch real bugs" table
@@ -315,7 +316,6 @@ p01-ledger-core/
     │   ├── service/     TransferService, AccountLocks, IdempotencyStore, LedgerAuditor,
     │   │                TransferRequest, TransferResult
     │   └── sim/         TransferSimulation, SimulationApp, DeadlockWatchdog
-    ├── main/resources/logback.xml        transfer log → logs/transfers.log
     ├── test/java/com/example/ledger/     171 tests, same packages as the code
     └── test/resources/logback-test.xml   service log off in tests (TransferLoggingTest captures it)
 ```

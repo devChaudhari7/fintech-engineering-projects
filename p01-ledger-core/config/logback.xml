@@ -1,5 +1,10 @@
 <configuration>
-    <!-- Where the transfer log goes. `mvn exec:java` sets ledger.log.dir to <project>/logs (see pom.xml);
+    <!-- This file lives in config/, not in src/main/resources, on purpose: anything in resources ends up
+         inside the jar, and a library that ships a logback.xml forces its logging setup on every
+         application that uses it (Project 2 hit exactly that). `mvn exec:java` points Logback here with
+         the logback.configurationFile system property (see pom.xml).
+
+         Where the transfer log goes: `mvn exec:java` sets ledger.log.dir to <project>/logs;
          started any other way, the log falls back to ./logs. -->
     <property name="LOG_DIR" value="${ledger.log.dir:-logs}"/>
 

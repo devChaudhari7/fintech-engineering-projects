@@ -296,6 +296,7 @@ stale deadlocked threads to prove a new run ignores them.
 | `corrId` = random UUID in the MDC; the owner removes it | traceable requests; no leaks between pooled requests | passing the id through every method |
 | Log after unlocking | I/O must not extend lock time | logging inside the critical section |
 | Transfer log at `logs/transfers.log`, rewritten each run; console WARN and above only | the simulation prints its own report; each run's log stands alone | appending for ever |
+| The logging setup lives in `config/logback.xml`, outside the jar | a library that ships `logback.xml` imposes its logging on every application that uses it; Project 2 found this when it started using this jar | keeping it in `src/main/resources` |
 | The service logger is OFF in tests; `TransferLoggingTest` captures it | quiet, fast tests that still verify the real log output | asserting by eye |
 
 ### Simulation, measurement and tooling (minor defaults picked for you)

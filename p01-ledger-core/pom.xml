@@ -153,6 +153,12 @@
                             <key>ledger.log.dir</key>
                             <value>${project.basedir}/logs</value>
                         </systemProperty>
+                        <!-- The logging setup is kept out of the jar (config/logback.xml), so the
+                             simulation tells Logback where to find it. -->
+                        <systemProperty>
+                            <key>logback.configurationFile</key>
+                            <value>${project.basedir}/config/logback.xml</value>
+                        </systemProperty>
                     </systemProperties>
                 </configuration>
             </plugin>
