@@ -1,0 +1,28 @@
+# Accepted risks for the payments-service image. Both Trivy scans in .github/workflows/payments-ci.yml
+# read this file and list what it suppresses in every run (--show-suppressed), so nothing is hidden.
+#
+# An entry is allowed only with:
+#   - a statement of why the vulnerability cannot be reached in THIS service;
+#   - the exact package version it covers (purls): after an upgrade the new version is scanned again;
+#   - an expiry date: after it, the scan fails again until someone re-checks and decides.
+#
+# The real fix for both entries is Spring Boot 4 (Spring Framework 7.0.9 or later, open source). Spring
+# fixed the 6.2 line only in 6.2.20, which is Enterprise Support Only (not on Maven Central); 6.2.19 is the
+# newest open-source 6.2.x (checked 2026-12-09).
+vulnerabilities:
+  - id: CVE-2026-47884
+    purls:
+      - pkg:maven/org.springframework/spring-webmvc@6.2.19
+    statement: >-
+      XsltView behind a "/**" mapping that renders views (Spring rates it MEDIUM, NVD CRITICAL). This
+      service renders no views at all: every controller is a @RestController returning JSON, and no
+      XsltView or other view resolver is configured.
+    expired_at: 2027-03-31
+
+  - id: CVE-2026-47890
+    purls:
+      - pkg:maven/org.springframework/spring-webmvc@6.2.19
+    statement: >-
+      Server-Sent Events carrying rendered view fragments (Spring rates it LOW, NVD CRITICAL). This
+      service sends no Server-Sent Events and renders no views.
+    expired_at: 2027-03-31

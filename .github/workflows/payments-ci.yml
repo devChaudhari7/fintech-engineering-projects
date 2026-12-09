@@ -48,12 +48,22 @@ jobs:
         with:
           persist-credentials: false   # do not leave the token in .git/config for later steps
 
-      - name: Set up JDK 21 (with the Maven repository cached between runs)
+      - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
+
+      # Maven's downloads, kept between runs. The fallback key (restore-keys) is the point: when a pom.xml
+      # changes, the exact key misses; without a fallback the job downloads every library from Maven
+      # Central again, and Central rate-limits GitHub's shared runners (HTTP 429, seen on 2026-12-09).
+      # With it, the job starts from the newest older cache and downloads only what changed.
+      - name: Maven repository cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-
 
       - name: mvn verify (Project 1 + both services; Testcontainers uses the runner's Docker)
         working-directory: p02-payments-api
@@ -125,6 +135,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=payments-service
 
       - name: Install Trivy ${{ env.TRIVY_VERSION }} (verified against the pinned SHA-256)
+        id: trivy
         run: |
           curl -sSfL -o trivy.tar.gz \
             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
@@ -135,15 +146,22 @@ jobs:
 
       # Fails on HIGH or CRITICAL vulnerabilities that HAVE a fixed version: those we can act on (upgrade).
       # Unfixed ones do not block, or every base-image CVE without a patch would stop all delivery; run
-      # the same command without --ignore-unfixed to see them.
+      # the same command without --ignore-unfixed to see them. Accepted risks are in
+      # p02-payments-api/.trivyignore.yaml, each with its reason and an expiry date, and every run prints
+      # them (--show-suppressed).
       - name: Dependency scan (the Java libraries inside the jar)
         run: >-
           trivy image --scanners vuln --pkg-types library --severity HIGH,CRITICAL --ignore-unfixed
+          --ignorefile p02-payments-api/.trivyignore.yaml --show-suppressed
           --exit-code 1 --no-progress ${{ steps.name.outputs.ref }}
 
+      # Runs even when the dependency scan failed, so one run reports every finding, not just the first
+      # scan's. The job still fails, and nothing after this step runs (no SBOM, no push).
       - name: Image scan (the operating-system packages of the base image)
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
         run: >-
           trivy image --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed
+          --ignorefile p02-payments-api/.trivyignore.yaml --show-suppressed
           --exit-code 1 --skip-db-update --no-progress ${{ steps.name.outputs.ref }}
 
       - name: SBOM (CycloneDX list of every component in the image)
