@@ -1,0 +1,12 @@
+# Docker reads this file because it sits next to the Dockerfile and has the Dockerfile's name.
+# It is an allowlist: ignore everything, then let through only what the image build needs. So no
+# target/ folders, no .env with passwords, no tests, docs or results reach the build, whatever is
+# added to the repository later.
+*
+!p01-ledger-core/pom.xml
+!p01-ledger-core/src/main/
+!p02-payments-api/pom.xml
+!p02-payments-api/core-banking-fake/pom.xml
+!p02-payments-api/core-banking-fake/src/main/
+!p02-payments-api/payments-service/pom.xml
+!p02-payments-api/payments-service/src/main/

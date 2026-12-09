@@ -1,0 +1,9 @@
+# Same allowlist as p02-payments-api/Dockerfile.dockerignore, so both images are built from the same files.
+*
+!p01-ledger-core/pom.xml
+!p01-ledger-core/src/main/
+!p02-payments-api/pom.xml
+!p02-payments-api/core-banking-fake/pom.xml
+!p02-payments-api/core-banking-fake/src/main/
+!p02-payments-api/payments-service/pom.xml
+!p02-payments-api/payments-service/src/main/

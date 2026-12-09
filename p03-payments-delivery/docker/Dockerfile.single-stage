@@ -1,0 +1,15 @@
+# The "before" image: what you get without a multi-stage build. Kept ONLY so scripts\image-sizes.ps1
+# can measure the difference; never deploy it (it also runs as root).
+#
+# It gets the same inputs as p02-payments-api/Dockerfile (same allowlist, same Maven command, same pinned
+# Maven image), so the only difference measured is the stage structure: here the JDK, Maven, the
+# downloaded dependencies, the sources and the build output all stay in the image that ships.
+#
+#   docker build -f p03-payments-delivery/docker/Dockerfile.single-stage -t payments-service:single-stage .
+FROM maven:3.10.2-eclipse-temurin-21-resolute@sha256:cb4a3b073836d89b4d9d5589abac7d3d4bf1fc68fb748a8aae5c5b31ae877f9c
+WORKDIR /src/p02-payments-api
+COPY p01-ledger-core /src/p01-ledger-core
+COPY p02-payments-api ./
+RUN mvn -B -ntp -q -Dmaven.test.skip=true package
+EXPOSE 8080 9091
+ENTRYPOINT ["java", "-jar", "/src/p02-payments-api/payments-service/target/payments-service.jar"]
