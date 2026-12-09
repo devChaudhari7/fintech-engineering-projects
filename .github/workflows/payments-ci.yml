@@ -125,6 +125,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=payments-service
 
       - name: Install Trivy ${{ env.TRIVY_VERSION }} (verified against the pinned SHA-256)
+        id: trivy
         run: |
           curl -sSfL -o trivy.tar.gz \
             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
@@ -135,15 +136,22 @@ jobs:
 
       # Fails on HIGH or CRITICAL vulnerabilities that HAVE a fixed version: those we can act on (upgrade).
       # Unfixed ones do not block, or every base-image CVE without a patch would stop all delivery; run
-      # the same command without --ignore-unfixed to see them.
+      # the same command without --ignore-unfixed to see them. Accepted risks are in
+      # p02-payments-api/.trivyignore.yaml, each with its reason and an expiry date, and every run prints
+      # them (--show-suppressed).
       - name: Dependency scan (the Java libraries inside the jar)
         run: >-
           trivy image --scanners vuln --pkg-types library --severity HIGH,CRITICAL --ignore-unfixed
+          --ignorefile p02-payments-api/.trivyignore.yaml --show-suppressed
           --exit-code 1 --no-progress ${{ steps.name.outputs.ref }}
 
+      # Runs even when the dependency scan failed, so one run reports every finding, not just the first
+      # scan's. The job still fails, and nothing after this step runs (no SBOM, no push).
       - name: Image scan (the operating-system packages of the base image)
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
         run: >-
           trivy image --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed
+          --ignorefile p02-payments-api/.trivyignore.yaml --show-suppressed
           --exit-code 1 --skip-db-update --no-progress ${{ steps.name.outputs.ref }}
 
       - name: SBOM (CycloneDX list of every component in the image)
