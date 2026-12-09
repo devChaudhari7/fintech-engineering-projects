@@ -1,0 +1,180 @@
+# CI for the payments service (Project 2), delivered by Project 3.
+#
+# Every pull request and every push to main runs:
+#   verify  mvn verify: compile, 432 unit and integration tests (real PostgreSQL and Kafka through
+#           Testcontainers), coverage gates. Cheap and decisive, so it runs first.
+#   image   only if verify passed: build the image from p02-payments-api/Dockerfile, scan it with Trivy
+#           (the Java libraries inside the jar, then the OS packages), write an SBOM. On main, push the
+#           image that was just scanned to GHCR, tagged with the commit SHA.
+# Branch protection on main requires both jobs to pass (p03-payments-delivery/github/main-ruleset.json).
+#
+# Supply chain: every action is pinned to a full commit SHA (a tag can be moved to other code; in March
+# 2026 76 of 77 tags of a popular scanner action were rewritten to steal CI secrets, CVE-2026-33634).
+# The version after each SHA is for humans. Trivy itself is downloaded at a fixed version and checked
+# against the SHA-256 recorded below before it runs.
+name: payments-ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# The default for every job: read the code, nothing else. Jobs that need more ask for it themselves.
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels the older run. Runs on main are never cancelled: each
+# commit on main must get its own image.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TRIVY_VERSION: 0.76.2
+  # sha256 of trivy_0.76.2_Linux-64bit.tar.gz from the release's checksums file. When this was pinned,
+  # its build provenance (SLSA v1 attestation) said: built by aquasecurity/trivy release.yaml at v0.76.2.
+  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false   # do not leave the token in .git/config for later steps
+
+      - name: Set up JDK 21 (with the Maven repository cached between runs)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: mvn verify (Project 1 + both services; Testcontainers uses the runner's Docker)
+        working-directory: p02-payments-api
+        run: mvn -B -ntp verify
+
+      - name: Test summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, os, re
+          totals = dict(tests=0, failures=0, errors=0, skipped=0)
+          for f in glob.glob("**/target/*-reports/TEST-*.xml", recursive=True):
+              head = re.search(r"<testsuite\b[^>]*>", open(f, encoding="utf-8").read(4000))
+              for k in totals:
+                  m = head and re.search(rf'\b{k}="(\d+)"', head.group(0))
+                  totals[k] += int(m.group(1)) if m else 0
+          line = ", ".join(f"{v} {k}" for k, v in totals.items())
+          print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write(f"### Tests\n{line}\n")
+          PY
+
+      - name: Keep the test reports when something failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
+          retention-days: 7
+
+  image:
+    name: image
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write   # push to GHCR; only the main-branch steps below use it
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Image name (GHCR needs lower case; the owner name has capitals)
+        id: name
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/payments-service:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image (layers cached between runs)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: p02-payments-api/Dockerfile
+          target: payments-service
+          tags: ${{ steps.name.outputs.ref }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=payments-service
+          load: true          # into the runner's Docker, so the scan below sees exactly this image
+          push: false
+          provenance: false
+          cache-from: type=gha,scope=payments-service
+          cache-to: type=gha,mode=max,scope=payments-service
+
+      - name: Install Trivy ${{ env.TRIVY_VERSION }} (verified against the pinned SHA-256)
+        run: |
+          curl -sSfL -o trivy.tar.gz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum --check --strict
+          tar -xzf trivy.tar.gz trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
+          trivy --version
+
+      # Fails on HIGH or CRITICAL vulnerabilities that HAVE a fixed version: those we can act on (upgrade).
+      # Unfixed ones do not block, or every base-image CVE without a patch would stop all delivery; run
+      # the same command without --ignore-unfixed to see them.
+      - name: Dependency scan (the Java libraries inside the jar)
+        run: >-
+          trivy image --scanners vuln --pkg-types library --severity HIGH,CRITICAL --ignore-unfixed
+          --exit-code 1 --no-progress ${{ steps.name.outputs.ref }}
+
+      - name: Image scan (the operating-system packages of the base image)
+        run: >-
+          trivy image --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed
+          --exit-code 1 --skip-db-update --no-progress ${{ steps.name.outputs.ref }}
+
+      - name: SBOM (CycloneDX list of every component in the image)
+        run: >-
+          trivy image --format cyclonedx --output sbom.cdx.json --skip-db-update --no-progress
+          ${{ steps.name.outputs.ref }}
+
+      - name: Keep the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: sbom.cdx.json
+          retention-days: 30
+
+      - name: Image size
+        run: |
+          size=$(docker image inspect -f '{{.Size}}' "${{ steps.name.outputs.ref }}")
+          echo "### Image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`${{ steps.name.outputs.ref }}\`: $((size / 1000000)) MB unpacked" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Log in to GHCR (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the scanned image (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker push "${{ steps.name.outputs.ref }}"
+          digest=$(docker image inspect -f '{{index .RepoDigests 0}}' "${{ steps.name.outputs.ref }}")
+          echo "Pushed \`${digest}\`" | tee -a "$GITHUB_STEP_SUMMARY"
